@@ -8,7 +8,7 @@ using System.Windows.Forms;
 
 namespace WindowsFormsApp1
 {
-    internal sealed class Dashboard : UserControl
+    internal sealed class Dashboard : BufferedView, ISearchableView
     {
         static Color Hex(string hex) { return ColorTranslator.FromHtml(hex); }
         static readonly Color Ink = Hex("#18181B"), Grey = Hex("#686971"), Red = Hex("#B91C1C"), Line = Hex("#E5E7EB");
@@ -87,7 +87,7 @@ namespace WindowsFormsApp1
             var btn = new Button { Text=value, Font=new Font("Segoe UI",9,FontStyle.Bold), BackColor=bg, ForeColor=fg, FlatStyle=FlatStyle.Flat, Cursor=Cursors.Hand, Bounds=new Rectangle(x,y,w,h), UseVisualStyleBackColor=false };
             if(icon!=null)
             {
-                var image=Icons.Create(icon,18,fg);
+                var image=MinimalIcons.Create(icon,18,fg);
                 btn.Image=image;
                 btn.TextImageRelation=trailing?TextImageRelation.TextBeforeImage:TextImageRelation.ImageBeforeText;
                 btn.Disposed+=(s,e)=>image.Dispose();
@@ -107,7 +107,7 @@ namespace WindowsFormsApp1
             this.db=db; this.navigate=navigate;
             AutoScroll=true; BackColor=Hex("#F8F9FA"); Controls.Add(page);
             page.Controls.AddRange(new Control[]{header,banner,chart,renewals,payments});
-            header.Paint+=(s,e)=>Icons.Draw(e.Graphics,"calendar",new Rectangle(1,1,18,18),Grey);
+            header.Paint+=(s,e)=>MinimalIcons.Draw(e.Graphics,"calendar",new Rectangle(1,1,18,18),Grey);
             LabelAt(header,DateTime.Today.ToString("dddd, d 'de' MMMM 'de' yyyy",Spanish),25,0,390,20,9,Grey);
             LabelAt(header,"Resumen del gimnasio",0,23,470,39,22,Ink,true);
             LabelAt(header,"Revisa socios, cobros y visitas desde un solo lugar.",1,65,500,23,10,Grey);
@@ -146,6 +146,31 @@ namespace WindowsFormsApp1
             AutoScrollMinSize=new Size(w+pad*2,page.Height+18);
         }
         int recentCount;
+        DataGridView grid;
+        readonly Panel renewalList = new Panel { BackColor=Color.White, AutoScroll=true };
+        readonly System.Collections.Generic.List<Panel> renewalRows = new System.Collections.Generic.List<Panel>();
+        Label emptyRenewals;
+
+        public void FiltrarPorTexto(string query)
+        {
+            query=(query??string.Empty).Trim();
+            renewalList.SuspendLayout();
+            renewalList.AutoScrollPosition=Point.Empty;
+            int y=0;
+            foreach(var row in renewalRows)
+            {
+                bool match=((string)row.Tag).IndexOf(query,StringComparison.CurrentCultureIgnoreCase)>=0;
+                row.Visible=match;
+                if(match) { row.Top=y; y+=57; }
+            }
+            emptyRenewals.Text=query.Length==0?"Sin vencimientos en los próximos 7 días.":"Sin vencimientos para esta búsqueda.";
+            emptyRenewals.Visible=y==0;
+            renewalList.ResumeLayout();
+            foreach(DataGridViewRow row in grid.Rows)
+                row.Visible=Convert.ToString(row.Cells[0].Value).IndexOf(query,StringComparison.CurrentCultureIgnoreCase)>=0;
+            grid.ClearSelection();
+        }
+
         void BuildContent()
         {
             var today=DateTime.Today;
@@ -162,46 +187,41 @@ namespace WindowsFormsApp1
             string[] values={db.Socios.Count(m=>m.Vencimiento.Date>=today).ToString(),Demo.Moneda(monthly.Sum(p=>p.Total)),soon.Count.ToString(),db.Entradas.Count(a=>a.Fecha.Date==today).ToString()};
             string[] descriptions={"De "+db.Socios.Count+" socios inscritos","Cobros de "+today.ToString("MMMM 'de' yyyy",Spanish),"En los próximos 7 días","Entradas registradas"};
             string[] icons={"users","wallet","clock","pulse"};
-            string[] fills={"#FEE2E2","#DCFCE7","#FEF3C7","#F3F4F6"}, colors={"#B91C1C","#15803D","#B45309","#374151"};
             for(int i=0;i<4;i++)
             {
                 var tile=metrics[i]=new Tile(); page.Controls.Add(tile);
                 var label=LabelAt(tile,names[i],15,8,170,22,9,Ink,true);
                 LabelAt(tile,values[i],14,28,180,38,20,Ink,true);
                 var description=LabelAt(tile,descriptions[i],15,65,220,22,8.5f,Grey);
-                var icon=new Panel { Bounds=new Rectangle(0,12,36,36), BackColor=Color.White };
-                string key=icons[i]; Color fill=Hex(fills[i]), stroke=Hex(colors[i]);
-                icon.Paint+=(s,e)=>{
-                    e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
-                    using(var box=Round(new RectangleF(0,0,36,36),8))
-                    using(var brush=new SolidBrush(fill)) e.Graphics.FillPath(brush,box);
-                    Icons.Draw(e.Graphics,key,new Rectangle(8,8,20,20),stroke);
-                };
-                tile.Controls.Add(icon); icon.BringToFront();
-                tile.Resize+=(s,e)=>{icon.Left=tile.Width-48; label.Width=icon.Left-18; description.Width=tile.Width-23;};
+                string key=icons[i];
+                tile.Paint+=(s,e)=>MinimalIcons.Draw(e.Graphics,key,new Rectangle(tile.Width-34,10,20,20),MinimalIcons.KpiColor);
+                tile.Resize+=(s,e)=>{label.Width=tile.Width-53; description.Width=tile.Width-23;};
             }
             LabelAt(renewals,"Próximos vencimientos",18,15,235,27,13,Ink,true);
             LabelAt(renewals,"Socios pendientes de renovar",19,45,235,20,9,Grey);
             LinkAt(renewals,"Ver todos",72,()=>navigate("Vencimientos")).BringToFront();
-            var list=new Panel{BackColor=Color.White,AutoScroll=soon.Count>1}; renewals.Controls.Add(list);
+            var list=renewalList; list.AutoScroll=soon.Count>1; renewals.Controls.Add(list);
             renewals.Resize+=(s,e)=>list.Bounds=new Rectangle(17,77,renewals.Width-34,renewals.Height-87);
-            if(soon.Count==0) LabelAt(list,"Sin vencimientos en los próximos 7 días.",0,5,300,26,9,Grey);
+            emptyRenewals=LabelAt(list,"Sin vencimientos en los próximos 7 días.",0,5,300,26,9,Grey);
+            emptyRenewals.Visible=soon.Count==0;
             for(int i=0;i<soon.Count;i++)
             {
-                var m=soon[i]; int y=i*57;
+                var m=soon[i]; var row=new Panel { Top=i*57, Height=57, Tag=m.Nombre };
+                list.Controls.Add(row); renewalRows.Add(row);
+                list.Resize+=(s,e)=>row.Width=list.ClientSize.Width;
                 string initials=string.Concat(m.Nombre.Split(new[]{' '},StringSplitOptions.RemoveEmptyEntries).Take(2).Select(n=>n[0]));
-                var avatar=LabelAt(list,initials,0,y+6,32,32,9,Hex("#9B4D59"),true); avatar.BackColor=Hex("#F9E4EA"); avatar.TextAlign=ContentAlignment.MiddleCenter;
+                var avatar=LabelAt(row,initials,0,6,32,32,9,Hex("#9B4D59"),true); avatar.BackColor=Hex("#F9E4EA"); avatar.TextAlign=ContentAlignment.MiddleCenter;
                 using(var circle=new GraphicsPath()){circle.AddEllipse(0,0,32,32); avatar.Region=new Region(circle);}
-                var name=LabelAt(list,m.Nombre,42,y,160,22,9,Ink,true);
-                LabelAt(list,m.Plan,42,y+22,150,19,8.5f,Grey);
+                var name=LabelAt(row,m.Nombre,42,0,160,22,9,Ink,true);
+                LabelAt(row,m.Plan,42,22,150,19,8.5f,Grey);
                 int days=(m.Vencimiento.Date-today).Days;
-                var badge=new StatusBadge {Text=days==0?"Hoy":"En "+days+(days==1?" día":" días"), Kind=BadgeKind.Warning, Bounds=new Rectangle(0,y+9,69,23)};
-                list.Controls.Add(badge);
-                list.Resize+=(s,e)=>{badge.Left=list.ClientSize.Width-70; name.Width=badge.Left-47;};
+                var badge=new StatusBadge {Text=days==0?"Hoy":"En "+days+(days==1?" día":" días"), Variant=BadgeVariant.Warning, Bounds=new Rectangle(0,9,69,23)};
+                row.Controls.Add(badge);
+                row.Resize+=(s,e)=>{badge.Left=row.ClientSize.Width-70; name.Width=badge.Left-47;};
             }
             LabelAt(payments,"Pagos recientes de membresías",18,13,380,31,13,Ink,true);
             LinkAt(payments,"Ver pagos del mes",137,()=>navigate("Pagos del mes"));
-            var grid=new DataGridView {ReadOnly=true, AllowUserToAddRows=false, AllowUserToDeleteRows=false, AllowUserToResizeRows=false, AllowUserToResizeColumns=false, RowHeadersVisible=false, BorderStyle=BorderStyle.None, CellBorderStyle=DataGridViewCellBorderStyle.SingleHorizontal, ColumnHeadersBorderStyle=DataGridViewHeaderBorderStyle.None, EnableHeadersVisualStyles=false, BackgroundColor=Color.White, GridColor=Hex("#F1F1F2"), SelectionMode=DataGridViewSelectionMode.FullRowSelect, AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.Fill, ColumnHeadersHeight=32, ScrollBars=ScrollBars.None, AccessibleName="Pagos recientes de membresías"};
+            grid=new DataGridView {ReadOnly=true, AllowUserToAddRows=false, AllowUserToDeleteRows=false, AllowUserToResizeRows=false, AllowUserToResizeColumns=false, RowHeadersVisible=false, BorderStyle=BorderStyle.None, CellBorderStyle=DataGridViewCellBorderStyle.SingleHorizontal, ColumnHeadersBorderStyle=DataGridViewHeaderBorderStyle.None, EnableHeadersVisualStyles=false, BackgroundColor=Color.White, GridColor=Hex("#F1F1F2"), SelectionMode=DataGridViewSelectionMode.FullRowSelect, AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.Fill, ColumnHeadersHeight=32, ScrollBars=ScrollBars.None, AccessibleName="Pagos recientes de membresías"};
             grid.DefaultCellStyle=new DataGridViewCellStyle{Font=new Font("Segoe UI",9),ForeColor=Ink,SelectionBackColor=Hex("#FCF1F1"),SelectionForeColor=Ink,Padding=new Padding(8,0,0,0)};
             grid.ColumnHeadersDefaultCellStyle=new DataGridViewCellStyle{BackColor=Hex("#F8F9FA"),ForeColor=Grey,Font=new Font("Segoe UI",8.5f,FontStyle.Bold),Padding=new Padding(8,0,0,0)};
             grid.RowTemplate.Height=48;
@@ -233,6 +253,16 @@ namespace WindowsFormsApp1
                 {
                     int y=bottom-(bottom-top)*tick/4;
                     g.DrawLine(pen,left,y,right,y); g.DrawString((tick*scale).ToString(),font,brush,1,y-7);
+                }
+                if (counts.Max() == 0)
+                {
+                    const string message = "Sin entradas en la semana seleccionada";
+                    var label = TextRenderer.MeasureText(message, font);
+                    var bounds = new Rectangle((left + right - label.Width) / 2 - 6,
+                        (top + bottom - label.Height) / 2 - 3, label.Width + 12, label.Height + 6);
+                    g.FillRectangle(Brushes.White, bounds);
+                    TextRenderer.DrawText(g, message, font, bounds, Grey,
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
                 }
                 string[] days={"Lun","Mar","Mié","Jue","Vie","Sáb","Dom"};
                 float spacing=(right-left)/7f, width=Math.Min(32,spacing*.55f);

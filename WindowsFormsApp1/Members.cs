@@ -1,4 +1,4 @@
-using GymRios.UI.Components;
+﻿using GymRios.UI.Components;
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -11,7 +11,7 @@ using System.Windows.Forms;
 
 namespace WindowsFormsApp1
 {
-    internal sealed class Members : UserControl
+    internal sealed class Members : BufferedView, ISearchableView
     {
         static readonly Color Red = Color.FromArgb(185, 28, 28), Ink = Color.FromArgb(17, 24, 39), Muted = Color.FromArgb(107, 114, 128), Line = Color.FromArgb(229, 231, 235);
         static readonly CultureInfo Spanish = CultureInfo.GetCultureInfo("es-CR");
@@ -114,10 +114,9 @@ namespace WindowsFormsApp1
             sheet.Controls.Add(filters);
             families = Grid(true);
             individuals = Grid(false);
-            var filter = SkeletonLoader.Debounce(this, Reload, families, individuals);
-            search.TextChanged += delegate { filter(); };
-            state.SelectedIndexChanged += delegate { filter(); };
-            plan.SelectedIndexChanged += delegate { filter(); };
+            search.TextChanged += delegate { ApplyFilters(); };
+            state.SelectedIndexChanged += delegate { ApplyFilters(); };
+            plan.SelectedIndexChanged += delegate { ApplyFilters(); };
             Reload();
         }
 
@@ -134,13 +133,12 @@ namespace WindowsFormsApp1
             string[] headers = family ? new[] { "Familia", "Titular", "Integrantes", "Vencimiento", "Tiempo restante", "Estado", "Total familiar", "Recordatorio" } : new[] { "Socio", "Tipo de membresía", "Vencimiento", "Tiempo restante", "Estado", "Monto", "Recordatorio" };
             foreach (string h in headers)
             {
-                if (h == "Estado") grid.Columns.Add(new DataGridViewColumn(new DataGridViewBadgeCell()) { Name = h, HeaderText = h });
-                else grid.Columns.Add(h, h);
+                grid.Columns.Add(h, h);
                 var col = grid.Columns[h];
                 col.SortMode = DataGridViewColumnSortMode.NotSortable;
                 col.MinimumWidth = h == "Titular" || h == "Socio" ? 156 : h == "Recordatorio" ? 112 : 85;
             }
-            var tips = new ModernToolTip();
+            var tips = new MinimalToolTip();
             grid.Disposed += (s,e) => tips.Dispose();
             grid.ShowCellToolTips = false;
             grid.CellMouseEnter += (s,e) => {
@@ -164,7 +162,22 @@ namespace WindowsFormsApp1
                 var member = grid.Rows[e.RowIndex].Tag as Socio;
                 if (member == null) return;
                 string col = grid.Columns[e.ColumnIndex].Name;
-                if (col == "Recordatorio") Reminder(member);
+                if (col == "Recordatorio")
+                {
+                    if (grid.Controls.ContainsKey("reminderAction")) return;
+                    var bounds = grid.GetCellDisplayRectangle(e.ColumnIndex,e.RowIndex,true);
+                    var holder = new Panel { Name = "reminderAction", Bounds = bounds, BackColor = grid.DefaultCellStyle.SelectionBackColor };
+                    grid.Controls.Add(holder);
+                    holder.BringToFront();
+                    var button = MorphLoaderButton.ForAction("Recordar cobro",false);
+                    button.SetBounds(2, (bounds.Height-28)/2, Math.Min(button.Width,bounds.Width-4),28);
+                    holder.Controls.Add(button);
+                    button.Run(delegate {
+                        holder.Dispose();
+                        ToastNotification.Show(FindForm(),"Recordar cobro","Revisa el mensaje para " + member.Nombre + " antes de copiarlo.",ToastType.Info);
+                        Reminder(member);
+                    });
+                }
                 if (col == "Titular" || col == "Socio") Profile(member);
             };
             sheet.Controls.Add(grid);
@@ -181,29 +194,67 @@ namespace WindowsFormsApp1
         {
             families.Rows.Clear();
             individuals.Rows.Clear();
-            string term = search.Text.Trim();
             foreach (var m in db.Socios.OrderBy(x => x.Nombre, StringComparer.CurrentCultureIgnoreCase))
             {
-                if (state.SelectedIndex > 0 && m.Estado != state.Text || plan.SelectedIndex > 0 && m.Plan != plan.Text) continue;
-                if (!new[] { m.Nombre, m.Cedula, String.Join(" ", m.Integrantes) }.Any(value => Spanish.CompareInfo.IndexOf(value ?? "", term, CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace) >= 0)) continue;
                 string due = m.Vencimiento.ToString("d MMM yyyy", Spanish).Replace(".", "");
                 bool family = m.Plan == "Plan familiar";
                 var grid = family ? families : individuals;
                 object[] row = family ? new object[] { "Familia de " + m.Nombre, m.Nombre, m.Integrantes.Count > 0 ? String.Join(", ", m.Integrantes) : "—", due, Remaining(m), m.Estado, Demo.Moneda(Price(m)), "Recordar cobro" } : new object[] { m.Nombre, m.Plan, due, Remaining(m), m.Estado, Demo.Moneda(Price(m)), "Recordar cobro" };
                 grid.Rows[grid.Rows.Add(row)].Tag = m;
             }
-            foreach (var grid in new[] {families, individuals})
+            families.Rows.Add("Sin resultados");
+            individuals.Rows.Add("Sin resultados");
+            ApplyFilters();
+        }
+
+        public void FiltrarPorTexto(string query)
+        {
+            search.Text = query ?? "";
+        }
+
+        void ApplyFilters()
+        {
+            string term = search.Text.Trim();
+            sheet.SuspendLayout();
+            try
             {
-                if (grid.Rows.Count == 0) grid.Rows.Add("Sin resultados");
-                grid.Height = grid.ColumnHeadersHeight + grid.Rows.Count * grid.RowTemplate.Height + SystemInformation.HorizontalScrollBarHeight + 1;
-                grid.ClearSelection();
+                foreach (var grid in new[] { families, individuals })
+                {
+                    int visible = 0;
+                    for (int i = 0; i < grid.Rows.Count - 1; i++)
+                    {
+                        var row = grid.Rows[i];
+                        var m = (Socio)row.Tag;
+                        bool match = (state.SelectedIndex <= 0 || m.Estado == state.Text)
+                            && (plan.SelectedIndex <= 0 || m.Plan == plan.Text)
+                            && (term.Length == 0 || new[] { m.Nombre, m.Cedula, String.Join(" ", m.Integrantes) }
+                                .Any(value => Spanish.CompareInfo.IndexOf(value ?? "", term, CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace) >= 0));
+                        if (row.Visible != match) row.Visible = match;
+                        if (match) visible++;
+                    }
+                    grid.Rows[grid.Rows.Count-1].Visible = visible == 0;
+                    grid.Height = grid.ColumnHeadersHeight + Math.Max(1,visible) * grid.RowTemplate.Height + SystemInformation.HorizontalScrollBarHeight + 1;
+                    grid.ClearSelection();
+                }
             }
+            finally { sheet.ResumeLayout(true); }
         }
         static void PaintCell(object sender, DataGridViewCellPaintingEventArgs e)
         {
             var grid = (DataGridView)sender;
             if (e.RowIndex < 0 || e.ColumnIndex < 0 || grid.Rows[e.RowIndex].Tag == null) return;
             string column = grid.Columns[e.ColumnIndex].Name;
+            if (column == "Estado")
+            {
+                e.Paint(e.ClipBounds, DataGridViewPaintParts.All & ~DataGridViewPaintParts.ContentForeground);
+                string status = Convert.ToString(e.Value);
+                var variant = status == "Activa" ? BadgeVariant.Success : status == "Vencida" ? BadgeVariant.Danger : BadgeVariant.Warning;
+                var cell = e.CellBounds;
+                int width = Math.Min(cell.Width-6,TextRenderer.MeasureText(status,e.CellStyle.Font).Width+12);
+                BadgeRenderer.DrawBadge(e.Graphics,new Rectangle(cell.X+3,cell.Y+(cell.Height-24)/2,width,24),status,e.CellStyle.Font,variant);
+                e.Handled = true;
+                return;
+            }
             if (column != "Socio" && column != "Titular" && column != "Recordatorio") return;
             e.PaintBackground(e.ClipBounds, true);
             e.Paint(e.ClipBounds, DataGridViewPaintParts.Border);
@@ -278,7 +329,7 @@ namespace WindowsFormsApp1
                 Action save = delegate {
                     string error = validateAndSave();
                     if (String.IsNullOrEmpty(error)) dialog.DialogResult = DialogResult.OK;
-                    else ToastNotification.Notify(dialog,ToastKind.Warning,title,error);
+                    else ToastNotification.Show(dialog,title,error,ToastType.Warning);
                 };
                 ok.Click += delegate { if (submit == "Cerrar") save(); else ok.Run(save); };
                 var cancel = ActionButton("Cancelar",false,delegate { dialog.DialogResult = DialogResult.Cancel; });
@@ -291,8 +342,8 @@ namespace WindowsFormsApp1
                 dialog.AutoScroll = true;
                 var area = host == null ? Screen.PrimaryScreen.WorkingArea : Screen.FromControl(host).WorkingArea;
                 if (dialog.Height > area.Height) dialog.Height = area.Height;
-                if (ModalDialogHost.Open(owner,dialog) != DialogResult.OK) return false;
-                if (success != null) ToastNotification.Notify(host,ToastKind.Success,title,success);
+                if (ModalHost.ShowModal(host,dialog) != DialogResult.OK) return false;
+                if (success != null) ToastNotification.Show(host,title,success,ToastType.Success);
                 return true;
             }
         }
@@ -349,7 +400,7 @@ namespace WindowsFormsApp1
 
         void Renew()
         {
-            if (db.Socios.Count == 0) { ToastNotification.Notify(FindForm(),ToastKind.Info,"Registrar renovación","Agrega un socio para registrar la renovación."); return; }
+            if (db.Socios.Count == 0) { ToastNotification.Show(FindForm(),"Registrar renovación","Agrega un socio para registrar la renovación.",ToastType.Info); return; }
             var fields = Fields();
             var members = db.Socios.OrderBy(m => m.Nombre).ToList();
             var member = Options(members.Select(m => m.Nombre).ToArray());

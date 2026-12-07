@@ -14,8 +14,21 @@ namespace WindowsFormsApp1
         readonly Panel content = new Panel(), side = new Panel(), top = new Panel();
         readonly TextBox search = new TextBox();
         readonly Label crumb = new Label();
-        readonly ModernToolTip hints = new ModernToolTip();
+        readonly MinimalToolTip hints = new MinimalToolTip();
+        readonly Timer searchDelay = new Timer { Interval = 250 };
+        readonly Timer sectionDelay = new Timer { Interval = 350 };
+        SkeletonLoader placeholder;
+        BufferedView activeView;
         bool resettingSearch;
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                var parameters = base.CreateParams;
+                parameters.ExStyle |= 0x02000000;
+                return parameters;
+            }
+        }
         readonly Dictionary<string,Button> navigation = new Dictionary<string,Button>();
         readonly Color ink = Color.FromArgb(20,20,20), red = Color.FromArgb(185,28,28);
         [DllImport("user32.dll", CharSet=CharSet.Unicode)]
@@ -24,6 +37,14 @@ namespace WindowsFormsApp1
         public Form1()
         {
             InitializeComponent();
+            DoubleBuffered = true;
+            searchDelay.Tick += (s,e) => {
+                searchDelay.Stop();
+                var target = activeView as ISearchableView;
+                if (target != null) target.FiltrarPorTexto(search.Text.Trim());
+            };
+            sectionDelay.Tick += (s,e) => ClearPlaceholder();
+            Disposed += (s,e) => { searchDelay.Dispose(); sectionDelay.Dispose(); };
 
             Text = "GymRios · Panel de gestión";
             var brandIcon=Icon.ExtractAssociatedIcon(typeof(Form1).Assembly.Location);
@@ -94,7 +115,7 @@ namespace WindowsFormsApp1
                     TextAlign=ContentAlignment.MiddleLeft,Padding=new Padding(39,0,0,0),FlatStyle=FlatStyle.Flat,Cursor=Cursors.Hand,
                     Font=new Font("Segoe UI Semibold",10),ForeColor=Color.Silver,BackColor=ink};
                 button.FlatAppearance.BorderSize=0; button.FlatAppearance.MouseOverBackColor=Color.FromArgb(53,34,35);
-                button.Paint+=(s,e)=>Icons.Draw(e.Graphics,glyph,new Rectangle(13,10,18,18),button.ForeColor);
+                button.Paint+=(s,e)=>MinimalIcons.Draw(e.Graphics,glyph,new Rectangle(13,10,18,18),button.ForeColor);
                 button.Click+=(s,e)=>Navigate(page);
                 navigation.Add(page,button); side.Controls.Add(button);
             }
@@ -107,23 +128,36 @@ namespace WindowsFormsApp1
         }
         void BuildHeader()
         {
-            LabelAt(top,"Gestión",24,0,52,57,10,Color.DimGray);
-            top.Paint+=(s,e)=>Icons.Draw(e.Graphics,"chevron-right",new Rectangle(79,20,18,18),Color.Gray);
-            crumb.SetBounds(105,0,190,57); crumb.TextAlign=ContentAlignment.MiddleLeft;
-            top.Controls.Add(crumb);
+            var trail = new FlowLayoutPanel { AutoSize=true, AutoSizeMode=AutoSizeMode.GrowAndShrink,
+                WrapContents=false, Location=new Point(22,17), BackColor=Color.White };
+            var section = new Label { Text="Gestión", ForeColor=Color.DimGray, AutoSize=true };
+            var separator = new Label { Text="›", ForeColor=Color.Gray, AutoSize=true };
+            crumb.AutoSize=true;
+            trail.Controls.AddRange(new Control[]{section, separator, crumb});
+            top.Controls.Add(trail);
             var box=new Panel {Width=229,Height=32,BackColor=Color.FromArgb(247,248,249)};
             top.Controls.Add(box);
-            box.Paint+=(s,e)=>Icons.Draw(e.Graphics,"search",new Rectangle(9,7,18,18),Color.DimGray);
+            box.Paint+=(s,e)=>MinimalIcons.Draw(e.Graphics,"search",new Rectangle(9,7,18,18),Color.DimGray);
             search.BorderStyle=BorderStyle.None; search.BackColor=box.BackColor; search.SetBounds(37,6,139,23);
             search.AccessibleName="Buscar socio"; box.Controls.Add(search);
             search.HandleCreated+=(s,e)=>SendMessage(search.Handle,0x1501,new IntPtr(1),"Buscar socio...");
-            var shortcut=new StatusBadge { Text="Ctrl K", Kind=BadgeKind.Neutral, Bounds=new Rectangle(177,5,46,22), Cursor=Cursors.Hand };
+            var shortcut=new StatusBadge { Text="Ctrl K", Variant=BadgeVariant.Neutral, Bounds=new Rectangle(177,5,46,22), Cursor=Cursors.Hand };
             shortcut.Click+=(s,e)=>search.Focus();
             box.Controls.Add(shortcut);
             hints.SetToolTip(shortcut,"Buscar socio (Ctrl + K)");
             hints.SetToolTip(search,"Buscar socio (Ctrl + K)");
             Disposed+=(s,e)=>hints.Dispose();
-            search.TextChanged+=(s,e)=>{ if(!resettingSearch) Navigate("Socios",search.Text); };
+            Action updateShortcut = () => {
+                shortcut.Visible = !search.Focused && search.TextLength == 0;
+                search.Width = shortcut.Visible ? 139 : 180;
+            };
+            search.Enter += (s,e) => updateShortcut();
+            search.Leave += (s,e) => updateShortcut();
+            search.TextChanged += (s,e) => {
+                updateShortcut();
+                searchDelay.Stop();
+                if (!resettingSearch) searchDelay.Start();
+            };
             var avatar=Circle(top,0,10,36,"GR",Color.FromArgb(254,226,226),red);
             Action layout=()=>{avatar.Left=top.Width-57; box.Location=new Point(avatar.Left-246,13);};
             top.Resize+=(s,e)=>layout(); layout();
@@ -149,15 +183,29 @@ namespace WindowsFormsApp1
             {
                 bool selected=entry.Key==page;
                 entry.Value.BackColor=selected?Color.FromArgb(58,24,27):ink;
-                entry.Value.ForeColor=selected?Color.FromArgb(255,154,154):Color.Silver;
+                entry.Value.ForeColor=selected?Color.White:Color.FromArgb(156,163,175);
             }
-            Control view;
+            BufferedView view;
             if(page=="Resumen") view=new Dashboard(data,Navigate,()=>{if(Members.NewMember(this,data)) Navigate("Resumen");});
             else if(page=="Socios"||page=="Membresías") view=new Members(data,page=="Membresías",query,destination=="Vencimientos");
             else view=new Records(data,page,destination=="Pagos del mes");
             content.SuspendLayout();
-            if(content.Controls.Count>0) content.Controls[0].Dispose();
-            view.Dock=DockStyle.Fill; content.Controls.Add(view); content.ResumeLayout();
+            ClearPlaceholder();
+            if(activeView!=null) activeView.Dispose();
+            activeView=view;
+            view.Dock=DockStyle.Fill; content.Controls.Add(view);
+            placeholder = new SkeletonLoader { Dock=DockStyle.Fill, Mode=page=="Resumen"?SkeletonMode.Card:SkeletonMode.TableRows, IsLoading=true };
+            content.Controls.Add(placeholder);
+            placeholder.BringToFront();
+            sectionDelay.Start();
+            content.ResumeLayout();
+        }
+        void ClearPlaceholder()
+        {
+            sectionDelay.Stop();
+            if (placeholder==null) return;
+            placeholder.Dispose();
+            placeholder=null;
         }
     }
 }

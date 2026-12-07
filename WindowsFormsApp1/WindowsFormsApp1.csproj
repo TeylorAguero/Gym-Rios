@@ -55,9 +55,28 @@
     </Compile>
     <Compile Include="Program.cs" />
     <Compile Include="Demo.cs" />
-    <Compile Include="UI\Actions.cs" />
-    <Compile Include="UI\Icons.cs" />
-    <Compile Include="UI\Feedback.cs" />
+    <Compile Include="BufferedView.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="UI\Icons\MinimalIcons.cs" />
+    <Compile Include="UI\Components\MorphLoaderButton.cs">
+      <SubType>Component</SubType>
+    </Compile>
+    <Compile Include="UI\Components\ModalHost.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="UI\Components\ToastNotification.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="UI\Components\MinimalToolTip.cs">
+      <SubType>Component</SubType>
+    </Compile>
+    <Compile Include="UI\Components\SkeletonLoader.cs">
+      <SubType>Component</SubType>
+    </Compile>
+    <Compile Include="UI\Components\StatusBadge.cs">
+      <SubType>Component</SubType>
+    </Compile>
     <EmbeddedResource Include="..\imagenes\icono gym rios.jpg">
       <Link>Imagenes\Logo.jpg</Link>
       <LogicalName>GymRios.Logo.jpg</LogicalName>

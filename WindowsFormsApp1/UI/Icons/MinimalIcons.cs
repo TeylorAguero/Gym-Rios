@@ -3,8 +3,10 @@ using System.Drawing.Drawing2D;
 
 namespace GymRios.UI.Components
 {
-    internal static class Icons
+    public static class MinimalIcons
     {
+        public static readonly Color KpiColor = Color.FromArgb(107, 114, 128);
+
         public static Bitmap Create(string key, int size, Color color)
         {
             var bitmap = new Bitmap(size, size);
@@ -26,7 +28,7 @@ namespace GymRios.UI.Components
             int side = System.Math.Min(bounds.Width, bounds.Height);
             if (side <= 0) return;
             using (var path = new GraphicsPath())
-            using (var pen = new Pen(color, 1.75f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+            using (var pen = new Pen(color, 1.5f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
             {
                 switch (key)
                 {
