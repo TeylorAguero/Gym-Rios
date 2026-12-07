@@ -1,3 +1,4 @@
+using GymRios.UI.Components;
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -54,13 +55,11 @@ namespace WindowsFormsApp1
             p.CloseFigure();
             return p;
         }
-        static Button ActionButton(string label, bool primary, EventHandler click)
+        static MorphLoaderButton ActionButton(string label, bool primary, EventHandler click)
         {
-            var button = new Button { Text = label, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, FlatStyle = FlatStyle.Flat, BackColor = primary ? Red : Color.White, ForeColor = primary ? Color.White : Ink, Padding = new Padding(10, 4, 10, 4), Cursor = Cursors.Hand, Margin = new Padding(6, 1, 0, 1) };
-            button.FlatAppearance.BorderColor = primary ? Red : Line;
-            button.FlatAppearance.MouseOverBackColor = primary ? Color.FromArgb(153, 27, 27) : Color.WhiteSmoke;
-            button.Resize += delegate { Round(button, 6); };
-            button.Click += click;
+            var button = MorphLoaderButton.ForAction(label,primary);
+            button.Margin = new Padding(6,1,0,1);
+            if (click != null) button.Click += click;
             return button;
         }
         static void Round(Control c, int radius)
@@ -115,9 +114,10 @@ namespace WindowsFormsApp1
             sheet.Controls.Add(filters);
             families = Grid(true);
             individuals = Grid(false);
-            search.TextChanged += delegate { Reload(); };
-            state.SelectedIndexChanged += delegate { Reload(); };
-            plan.SelectedIndexChanged += delegate { Reload(); };
+            var filter = SkeletonLoader.Debounce(this, Reload, families, individuals);
+            search.TextChanged += delegate { filter(); };
+            state.SelectedIndexChanged += delegate { filter(); };
+            plan.SelectedIndexChanged += delegate { filter(); };
             Reload();
         }
 
@@ -134,11 +134,27 @@ namespace WindowsFormsApp1
             string[] headers = family ? new[] { "Familia", "Titular", "Integrantes", "Vencimiento", "Tiempo restante", "Estado", "Total familiar", "Recordatorio" } : new[] { "Socio", "Tipo de membresía", "Vencimiento", "Tiempo restante", "Estado", "Monto", "Recordatorio" };
             foreach (string h in headers)
             {
-                grid.Columns.Add(h, h);
+                if (h == "Estado") grid.Columns.Add(new DataGridViewColumn(new DataGridViewBadgeCell()) { Name = h, HeaderText = h });
+                else grid.Columns.Add(h, h);
                 var col = grid.Columns[h];
                 col.SortMode = DataGridViewColumnSortMode.NotSortable;
                 col.MinimumWidth = h == "Titular" || h == "Socio" ? 156 : h == "Recordatorio" ? 112 : 85;
             }
+            var tips = new ModernToolTip();
+            grid.Disposed += (s,e) => tips.Dispose();
+            grid.ShowCellToolTips = false;
+            grid.CellMouseEnter += (s,e) => {
+                string tip = null;
+                if (e.RowIndex >= 0 && e.ColumnIndex >= 0 && grid.Rows[e.RowIndex].Tag != null)
+                {
+                    string column = grid.Columns[e.ColumnIndex].Name;
+                    if (column == "Recordatorio") tip = "Recordar cobro";
+                    if (column == "Titular" || column == "Socio") tip = "Ver perfil de " + grid[e.ColumnIndex,e.RowIndex].Value;
+                }
+                var cell = grid.GetCellDisplayRectangle(e.ColumnIndex,e.RowIndex,true);
+                tips.ShowAt(grid,tip,new Point(cell.Left + 4,cell.Bottom));
+            };
+            grid.MouseLeave += (s,e) => tips.ShowAt(grid,null,Point.Empty);
             grid.CellPainting += PaintCell;
             grid.CellDoubleClick += delegate(object s, DataGridViewCellEventArgs e) {
                 if (e.RowIndex >= 0 && e.ColumnIndex >= 0 && grid.Columns[e.ColumnIndex].Name != "Recordatorio") Profile(grid.Rows[e.RowIndex].Tag as Socio);
@@ -188,7 +204,7 @@ namespace WindowsFormsApp1
             var grid = (DataGridView)sender;
             if (e.RowIndex < 0 || e.ColumnIndex < 0 || grid.Rows[e.RowIndex].Tag == null) return;
             string column = grid.Columns[e.ColumnIndex].Name;
-            if (column != "Estado" && column != "Socio" && column != "Titular" && column != "Recordatorio") return;
+            if (column != "Socio" && column != "Titular" && column != "Recordatorio") return;
             e.PaintBackground(e.ClipBounds, true);
             e.Paint(e.ClipBounds, DataGridViewPaintParts.Border);
             var g = e.Graphics;
@@ -209,15 +225,11 @@ namespace WindowsFormsApp1
             }
             else
             {
-                bool button = column == "Recordatorio";
-                Color bg = button ? Color.White : value == "Activa" ? Color.FromArgb(220,252,231) : value == "Por vencer" ? Color.FromArgb(254,243,199) : Color.FromArgb(254,226,226);
-                Color fg = button ? Ink : value == "Activa" ? Color.FromArgb(21,128,61) : value == "Por vencer" ? Color.FromArgb(180,83,9) : Red;
                 int width = Math.Min(b.Width-6, TextRenderer.MeasureText(value, grid.Font).Width + 10);
                 var r = new Rectangle(b.Left+3,b.Top+(b.Height-24)/2,width,24);
-                using (var path = Shape(r,button ? 5 : 12))
-                using (var brush = new SolidBrush(bg))
-                using (var pen = new Pen(Line)) { g.FillPath(brush,path); if(button) g.DrawPath(pen,path); }
-                TextRenderer.DrawText(g,value,grid.Font,r,fg,center);
+                using (var path = Shape(r,5))
+                using (var pen = new Pen(Line)) { g.FillPath(Brushes.White,path); g.DrawPath(pen,path); }
+                TextRenderer.DrawText(g,value,grid.Font,r,Ink,center);
             }
             g.Restore(prior);
             e.Handled = true;
@@ -241,14 +253,12 @@ namespace WindowsFormsApp1
             if (wide) fields.SetColumnSpan(wrapper,2);
         }
 
-        public static bool Dialog(IWin32Window owner, string title, string subtitle, Control fields, string submit, Func<string> validateAndSave)
+        public static bool Dialog(IWin32Window owner, string title, string subtitle, Control fields, string submit, Func<string> validateAndSave, string success = null)
         {
             var control = owner as Control;
             var host = control == null ? null : control.FindForm();
-            using (var overlay = new Form { FormBorderStyle = FormBorderStyle.None, ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, BackColor = Color.Black, Opacity = .27 })
-            using (var dialog = new Form { Text = title, FormBorderStyle = FormBorderStyle.None, ShowInTaskbar = false, Font = new Font("Segoe UI",10), BackColor = Color.White, StartPosition = FormStartPosition.CenterParent, AutoScaleMode = AutoScaleMode.Font })
+            using (var dialog = new HostedDialog { Text = title, ShowInTaskbar = false, Font = new Font("Segoe UI",10), BackColor = Color.White, AutoScaleMode = AutoScaleMode.Font })
             {
-                if (host != null) { overlay.Bounds = host.Bounds; overlay.Show(host); }
                 var layout = Stack();
                 layout.Padding = new Padding(24);
                 dialog.Controls.Add(layout);
@@ -264,11 +274,13 @@ namespace WindowsFormsApp1
                 fields.Margin = new Padding(0,12,0,4);
                 layout.Controls.Add(fields);
                 var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Top, WrapContents = false, FlowDirection = FlowDirection.RightToLeft };
-                var ok = ActionButton(submit,true,delegate {
+                var ok = ActionButton(submit,true,null);
+                Action save = delegate {
                     string error = validateAndSave();
                     if (String.IsNullOrEmpty(error)) dialog.DialogResult = DialogResult.OK;
-                    else MessageBox.Show(dialog,error,title,MessageBoxButtons.OK,MessageBoxIcon.Information);
-                });
+                    else ToastNotification.Notify(dialog,ToastKind.Warning,title,error);
+                };
+                ok.Click += delegate { if (submit == "Cerrar") save(); else ok.Run(save); };
                 var cancel = ActionButton("Cancelar",false,delegate { dialog.DialogResult = DialogResult.Cancel; });
                 buttons.Controls.Add(ok);
                 buttons.Controls.Add(cancel);
@@ -279,9 +291,9 @@ namespace WindowsFormsApp1
                 dialog.AutoScroll = true;
                 var area = host == null ? Screen.PrimaryScreen.WorkingArea : Screen.FromControl(host).WorkingArea;
                 if (dialog.Height > area.Height) dialog.Height = area.Height;
-                dialog.SizeChanged += delegate { Round(dialog,12); };
-                Round(dialog,12);
-                return dialog.ShowDialog(host == null ? owner : (IWin32Window)overlay) == DialogResult.OK;
+                if (ModalDialogHost.Open(owner,dialog) != DialogResult.OK) return false;
+                if (success != null) ToastNotification.Notify(host,ToastKind.Success,title,success);
+                return true;
             }
         }
 
@@ -313,7 +325,7 @@ namespace WindowsFormsApp1
                 }
                 db.Socios.Add(new Socio { Nombre = name.Text.Trim(), Cedula = id.Text.Trim(), Telefono = phone.Text.Trim(), Correo = email.Text.Trim(), Descripcion = description.Text.Trim(), Nacimiento = birth.Checked ? birth.Value.Date : DateTime.MinValue, Plan = kind.Text, Vencimiento = DateTime.Today.AddMonths(1) });
                 return null;
-            });
+            }, "Se agregó el socio.");
         }
 
         void Prices()
@@ -332,12 +344,12 @@ namespace WindowsFormsApp1
                 if (inputs[2].Value * maxFamily > Int32.MaxValue) return "El total familiar supera el monto admitido.";
                 for (int i = 0; i < plans.Length; i++) db.Precios[plans[i]] = Decimal.ToInt32(inputs[i].Value);
                 return null;
-            })) Reload();
+            }, "Se actualizaron los precios de los planes.")) Reload();
         }
 
         void Renew()
         {
-            if (db.Socios.Count == 0) { MessageBox.Show(this,"Agrega un socio para registrar la renovación."); return; }
+            if (db.Socios.Count == 0) { ToastNotification.Notify(FindForm(),ToastKind.Info,"Registrar renovación","Agrega un socio para registrar la renovación."); return; }
             var fields = Fields();
             var members = db.Socios.OrderBy(m => m.Nombre).ToList();
             var member = Options(members.Select(m => m.Nombre).ToArray());
@@ -353,7 +365,7 @@ namespace WindowsFormsApp1
                 m.Vencimiento = start.AddMonths(1);
                 db.Pagos.Add(new Pago { Socio = m, Concepto = m.Plan, Metodo = method.Text, Fecha = DateTime.Today, Precio = Price(m), Cantidad = 1, Extra = false });
                 return null;
-            })) Reload();
+            }, "Se renovó la membresía y se registró el pago.")) Reload();
         }
         void Profile(Socio m)
         {
@@ -376,7 +388,7 @@ namespace WindowsFormsApp1
                 if (String.IsNullOrWhiteSpace(note.Text)) return "Escribe el mensaje del recordatorio.";
                 try { Clipboard.SetText(note.Text); return null; }
                 catch (ExternalException) { return "El portapapeles está ocupado. Vuelve a intentarlo."; }
-            });
+            }, "El mensaje se copió al portapapeles.");
         }
     }
 }

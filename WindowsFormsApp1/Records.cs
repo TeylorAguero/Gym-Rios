@@ -1,3 +1,4 @@
+using GymRios.UI.Components;
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -72,15 +73,11 @@ namespace WindowsFormsApp1
                 Font = new Font("Segoe UI",size,bold ? FontStyle.Bold : FontStyle.Regular) };
         }
 
-        static Button ActionButton(string value, bool primary, Action click)
+        static MorphLoaderButton ActionButton(string value, bool primary, Action click)
         {
-            var b = new Button { Text = value, AutoSize = true, MinimumSize = new Size(36,32),
-                FlatStyle = FlatStyle.Flat, BackColor = primary ? Red : Color.White,
-                ForeColor = primary ? Color.White : Ink, Cursor = Cursors.Hand, Padding = new Padding(6,0,6,0) };
-            b.FlatAppearance.BorderColor = primary ? Red : Line;
-            b.FlatAppearance.MouseOverBackColor = primary ? Color.FromArgb(153,27,27) : Canvas;
-            b.Click += (s,e) => click();
-            return b;
+            var button = MorphLoaderButton.ForAction(value,primary);
+            if (click != null) button.Click += (s,e) => click();
+            return button;
         }
 
         static ComboBox Choices(IEnumerable<string> values)
@@ -158,7 +155,8 @@ namespace WindowsFormsApp1
             readonly Action<DateTime> select;
             readonly int offset;
             const int DaysTop = 48, RowHeight = 25;
-            int focusedDay = 1;
+            readonly ModernToolTip tips = new ModernToolTip();
+            int hoveredDay, focusedDay = 1;
             public MonthTile(DateTime first, Dictionary<DateTime,int> counts, Action<DateTime> select)
             {
                 this.first=first; this.counts=counts; this.select=select;
@@ -201,13 +199,37 @@ namespace WindowsFormsApp1
                 int area=Width-4, left=2+col*area/7;
                 return new Rectangle(left,top,Math.Max(1,2+(col+1)*area/7-left),height);
             }
+            int DayAt(Point point)
+            {
+                if (point.Y < DaysTop || point.X < 2 || point.X >= Width-2) return 0;
+                int col = Math.Min(6,((point.X-1)*7-1)/(Width-4));
+                int day = (point.Y-DaysTop)/RowHeight*7+col-offset+1;
+                return day >= 1 && day <= DateTime.DaysInMonth(first.Year,first.Month) ? day : 0;
+            }
+            protected override void OnMouseMove(MouseEventArgs e)
+            {
+                base.OnMouseMove(e);
+                int day = DayAt(e.Location);
+                if (day == hoveredDay) return;
+                hoveredDay = day;
+                if (day == 0) { tips.ShowAt(this,null,Point.Empty); return; }
+                var date = first.AddDays(day-1);
+                int visits;
+                counts.TryGetValue(date,out visits);
+                tips.ShowAt(this,date.ToString("d 'de' MMMM",Spanish) + " · " + visits + (visits == 1 ? " entrada" : " entradas"),new Point(e.X,e.Y+18));
+            }
+            protected override void OnMouseLeave(EventArgs e)
+            {
+                base.OnMouseLeave(e);
+                hoveredDay = 0;
+                tips.ShowAt(this,null,Point.Empty);
+            }
+            protected override void Dispose(bool disposing) { if (disposing) tips.Dispose(); base.Dispose(disposing); }
             protected override void OnMouseClick(MouseEventArgs e)
             {
                 base.OnMouseClick(e);
-                if(e.Y<DaysTop || e.X<2 || e.X>=Width-2) return;
-                int col=Math.Min(6,((e.X-1)*7-1)/(Width-4));
-                int day=(e.Y-DaysTop)/RowHeight*7+col-offset+1;
-                if(day>=1 && day<=DateTime.DaysInMonth(first.Year,first.Month)) { focusedDay=day; select(first.AddDays(day-1)); }
+                int day = DayAt(e.Location);
+                if (day != 0) { focusedDay=day; select(first.AddDays(day-1)); }
             }
             protected override bool IsInputKey(Keys keyData)
             { return keyData==Keys.Left || keyData==Keys.Right || keyData==Keys.Up || keyData==Keys.Down || base.IsInputKey(keyData); }
@@ -224,23 +246,12 @@ namespace WindowsFormsApp1
 
         static void KpiIcon(Panel card,bool bag)
         {
-            var icon=new Panel { Size=new Size(34,34),BackColor=Color.White };
+            var icon=new Panel { Size=new Size(36,36),BackColor=Color.White };
             icon.Paint+=(s,e)=>{
                 var g=e.Graphics; g.SmoothingMode=SmoothingMode.AntiAlias;
-                using(var fill=new SolidBrush(Color.FromArgb(254,242,242))) g.FillEllipse(fill,0,0,33,33);
-                using(var pen=new Pen(Red,1.6f))
-                {
-                    if(bag)
-                    {
-                        g.DrawRectangle(pen,10,13,14,12);
-                        g.DrawArc(pen,13,8,8,10,180,180);
-                    }
-                    else
-                    {
-                        g.DrawRectangle(pen,8,11,17,13);
-                        g.DrawRectangle(pen,19,15,6,5);
-                    }
-                }
+                using(var path=Shape(icon.ClientRectangle,8))
+                using(var brush=new SolidBrush(Color.FromArgb(254,226,226))) g.FillPath(brush,path);
+                GymRios.UI.Components.Icons.Draw(g,bag?"bag":"wallet",new Rectangle(8,8,20,20),Red);
             };
             card.Controls.Add(icon);
             card.Resize+=(s,e)=>icon.Location=new Point(card.Width-49,12);
@@ -315,7 +326,8 @@ namespace WindowsFormsApp1
                     grid.Rows.Add(p.Concepto,p.Cantidad,Demo.Moneda(p.Precio),p.Fecha.ToString("d MMM yyyy",Spanish),p.Metodo,Demo.Moneda(p.Total));
             else
             {
-                search.TextChanged+=(s,e)=>Filter(); month.SelectedIndexChanged+=(s,e)=>Filter(); type.SelectedIndexChanged+=(s,e)=>Filter();
+                var filter = SkeletonLoader.Debounce(grid, Filter, grid);
+                search.TextChanged+=(s,e)=>filter(); month.SelectedIndexChanged+=(s,e)=>filter(); type.SelectedIndexChanged+=(s,e)=>filter();
                 Filter();
             }
             grid.ClearSelection();
@@ -356,7 +368,7 @@ namespace WindowsFormsApp1
             e.Paint(e.ClipBounds,DataGridViewPaintParts.Border); e.Handled=true;
         }
 
-        sealed class Dialog : Form
+        sealed class Dialog : HostedDialog
         {
             readonly TableLayoutPanel body;
             readonly FlowLayoutPanel buttons;
@@ -365,7 +377,6 @@ namespace WindowsFormsApp1
                 Text=title; Font=new Font("Segoe UI",10); BackColor=Color.White; ForeColor=Ink;
                 ClientSize=new Size(430,height); FormBorderStyle=FormBorderStyle.None; ShowInTaskbar=false;
                 StartPosition=FormStartPosition.CenterParent;
-                using(var shape=Shape(ClientRectangle,10)) Region=new Region(shape);
                 var heading=TextLabel(title,16,true); heading.SetBounds(22,15,345,38);
                 var close=ActionButton("×",false,Close); close.Location=new Point(376,16);
                 buttons=new FlowLayoutPanel { Dock=DockStyle.Bottom,FlowDirection=FlowDirection.RightToLeft,Height=58,Padding=new Padding(12,3,15,0) };
@@ -387,16 +398,15 @@ namespace WindowsFormsApp1
             }
             public void Submit(string caption,Func<bool> save)
             {
-                var action=ActionButton(caption,true,()=>{ if(save()) DialogResult=DialogResult.OK; });
+                var action=ActionButton(caption,true,null);
+                action.Click += (s,e) => action.Run(() => { if(save()) DialogResult=DialogResult.OK; });
                 buttons.Controls.Add(action); buttons.Controls.SetChildIndex(action,0); AcceptButton=action;
             }
             public bool Open(Form owner)
             {
-                if(owner==null) return ShowDialog()==DialogResult.OK;
-                using(var shade=new Form { FormBorderStyle=FormBorderStyle.None,ShowInTaskbar=false,StartPosition=FormStartPosition.Manual,Bounds=owner.Bounds,BackColor=Color.Black,Opacity=.3 })
-                { shade.Show(owner); return ShowDialog(shade)==DialogResult.OK; }
+                return ModalDialogHost.Open(owner,this)==DialogResult.OK;
             }
-            public bool Error(string text) { MessageBox.Show(this,text,Text,MessageBoxButtons.OK,MessageBoxIcon.Information); return false; }
+            public bool Error(string text) { ToastNotification.Notify(this,ToastKind.Warning,Text,text); return false; }
         }
 
         void Day(DateTime date)
@@ -427,7 +437,11 @@ namespace WindowsFormsApp1
                     db.Entradas.Add(new Asistencia { Socio=members[who.SelectedIndex], Fecha=when.Value });
                     year=when.Value.Year; return true;
                 });
-                if(dialog.Open(FindForm())) Build();
+                if(dialog.Open(FindForm()))
+                {
+                    ToastNotification.Notify(FindForm(),ToastKind.Success,"Asistencia","Se registró la entrada del socio.");
+                    Build();
+                }
             }
         }
 
@@ -461,7 +475,9 @@ namespace WindowsFormsApp1
                         Cantidad=(int)quantity.Value, Precio=(int)price.Value, Metodo=(string)method.SelectedItem, Extra=extra });
                     return true;
                 });
-                return dialog.Open(owner);
+                if (!dialog.Open(owner)) return false;
+                ToastNotification.Notify(owner,ToastKind.Success,dialog.Text,extra ? "Se registró la venta extra." : "Se registró el pago.");
+                return true;
             }
         }
     }

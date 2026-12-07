@@ -6,6 +6,7 @@
     <Platform Condition=" '$(Platform)' == '' ">AnyCPU</Platform>
     <ProjectGuid>{0F651299-24BB-4558-BE60-A80963E4613B}</ProjectGuid>
     <OutputType>WinExe</OutputType>
+    <ApplicationIcon>..\imagenes\GymRios.ico</ApplicationIcon>
     <RootNamespace>WindowsFormsApp1</RootNamespace>
     <AssemblyName>WindowsFormsApp1</AssemblyName>
     <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
@@ -54,6 +55,13 @@
     </Compile>
     <Compile Include="Program.cs" />
     <Compile Include="Demo.cs" />
+    <Compile Include="UI\Actions.cs" />
+    <Compile Include="UI\Icons.cs" />
+    <Compile Include="UI\Feedback.cs" />
+    <EmbeddedResource Include="..\imagenes\icono gym rios.jpg">
+      <Link>Imagenes\Logo.jpg</Link>
+      <LogicalName>GymRios.Logo.jpg</LogicalName>
+    </EmbeddedResource>
     <Compile Include="Dashboard.cs">
       <SubType>UserControl</SubType>
     </Compile>
