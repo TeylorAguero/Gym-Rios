@@ -190,25 +190,13 @@ namespace WindowsFormsApp1.Views
                 if (column != "Recordatorio" && column != "Titular" && column != "Socio" && column != "Integrantes" && column != ReactivationColumn)
                     Profile(grid.Rows[e.RowIndex].Tag as Socio);
             };
-            grid.CellClick += async delegate(object s, DataGridViewCellEventArgs e) {
+            grid.CellClick += delegate(object s, DataGridViewCellEventArgs e) {
                 if (e.RowIndex < 0 || e.ColumnIndex < 0) return;
                 var member = grid.Rows[e.RowIndex].Tag as Socio;
                 if (member == null) return;
                 string col = grid.Columns[e.ColumnIndex].Name;
                 if (col == "Recordatorio")
-                {
-                    var owner = FindForm();
-                    string due = member.Vencimiento.ToString("d MMM yyyy", Spanish);
-                    string amount = DisplayFormat.Moneda(service.GetRenewalPrice(member));
-                    var messages = ReviewReminder(member, due, amount);
-                    if (messages == null) return;
-                    var pending = service.PaymentReminders.SendAsync(member, due, amount, messages);
-                    if (!pending.IsCompleted)
-                        ToastNotification.Show(owner, "Recordar cobro", "Enviando el recordatorio a " + member.Nombre + ".", ToastType.Info);
-                    var result = await pending;
-                    ToastNotification.Show(owner, "Recordar cobro", result.Message,
-                        result.AcceptedByBoth ? ToastType.Success : ToastType.Warning);
-                }
+                    ReviewReminder(member);
                 if (col == "Titular" || col == "Socio") Profile(member);
                 if (col == "Integrantes") ChooseFamilyMember(member);
             };
@@ -380,7 +368,8 @@ namespace WindowsFormsApp1.Views
             if (wide) fields.SetColumnSpan(wrapper,2);
         }
 
-        public static bool Dialog(IWin32Window owner, string title, string subtitle, Control fields, string submit, Func<string> validateAndSave, string success = null, bool resizeWithContent = false)
+        public static bool Dialog(IWin32Window owner, string title, string subtitle, Control fields, string submit,
+            Func<string> validateAndSave, string success = null, bool resizeWithContent = false, Control[] footerActions = null)
         {
             var control = owner as Control;
             var host = control == null ? null : control.FindForm();
@@ -410,20 +399,22 @@ namespace WindowsFormsApp1.Views
                 viewport.Controls.Add(body);
                 layout.Controls.Add(viewport, 0, 1);
                 var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Top, WrapContents = false, FlowDirection = FlowDirection.RightToLeft };
-                var ok = ActionButton(submit,true,null);
-                Action save = delegate {
-                    string error = validateAndSave();
-                    if (String.IsNullOrEmpty(error)) dialog.DialogResult = DialogResult.OK;
-                    else ToastNotification.Show(dialog,title,error,ToastType.Warning);
-                };
-                ok.Click += delegate { save(); };
-                var cancel = ActionButton("Cancelar", false, null);
+                if (submit != null)
+                {
+                    var ok = ActionButton(submit, true, delegate {
+                        string error = validateAndSave();
+                        if (String.IsNullOrEmpty(error)) dialog.DialogResult = DialogResult.OK;
+                        else ToastNotification.Show(dialog, title, error, ToastType.Warning);
+                    });
+                    buttons.Controls.Add(ok);
+                    dialog.AcceptButton = ok;
+                }
+                if (footerActions != null) buttons.Controls.AddRange(footerActions);
+                var cancel = ActionButton(submit == null ? "Cerrar" : "Cancelar", false, null);
                 cancel.DialogResult = DialogResult.Cancel;
-                buttons.Controls.Add(ok);
                 buttons.Controls.Add(cancel);
                 layout.Controls.Add(buttons, 0, 2);
                 dialog.CancelButton = cancel;
-                dialog.AcceptButton = ok;
                 var area = host == null ? Screen.PrimaryScreen.WorkingArea : Screen.FromControl(host).WorkingArea;
                 Action fit = delegate {
                     int width = Math.Min(520, area.Width);
@@ -610,15 +601,18 @@ namespace WindowsFormsApp1.Views
             }, "Se actualizaron los precios de los planes.")) Reload();
         }
 
-        ReminderMessages ReviewReminder(Socio member, string due, string amount)
+        void ReviewReminder(Socio member)
         {
             member = member.TitularFamilia ?? member;
-            var messages = service.PaymentReminders.GetMessages();
+            var reminders = service.PaymentReminders;
+            var messages = reminders.GetMessages();
+            var owner = FindForm();
+            string due = member.Vencimiento.ToString("d MMM yyyy", Spanish);
+            string amount = DisplayFormat.Moneda(service.GetRenewalPrice(member));
             var fields = Fields();
             var subject = new TextBox { Text = messages.EmailSubject };
             var body = new TextBox { Text = messages.EmailBody, Multiline = true, Height = 100, ScrollBars = ScrollBars.Vertical };
-            var template = new TextBox { Text = messages.WhatsAppTemplate };
-            var note = new TextBox { Text = messages.WhatsAppNote };
+            var whatsappBody = new TextBox { Text = messages.WhatsAppBody, Multiline = true, Height = 87, ScrollBars = ScrollBars.Vertical };
             var emailPreview = new TextBox { ReadOnly = true, Multiline = true, Height = 94, ScrollBars = ScrollBars.Vertical };
             var whatsappPreview = new TextBox { ReadOnly = true, Multiline = true, Height = 94, ScrollBars = ScrollBars.Vertical };
             var saveDefault = new CheckBox { Text = "Usar estos textos como predeterminados", AutoSize = true };
@@ -628,36 +622,50 @@ namespace WindowsFormsApp1.Views
             Field(fields, "Vista previa de WhatsApp", whatsappPreview, 2);
             Field(fields, "Asunto del correo", subject, 3);
             Field(fields, "Mensaje del correo", body, 4);
-            Field(fields, "Plantilla aprobada de WhatsApp (opcional)", template, 5);
-            Field(fields, "Nota de WhatsApp (solo en plantillas con un cuarto parámetro)", note, 6);
-            fields.Controls.Add(saveDefault, 0, 7);
+            Field(fields, "Mensaje de WhatsApp", whatsappBody, 5);
+            fields.Controls.Add(saveDefault, 0, 6);
             fields.SetColumnSpan(saveDefault, 2);
 
             Func<ReminderMessages> read = () => new ReminderMessages {
                 EmailSubject = subject.Text.Trim(), EmailBody = body.Text.Trim(),
-                WhatsAppTemplate = template.Text.Trim(), WhatsAppNote = note.Text.Trim()
+                WhatsAppBody = whatsappBody.Text.Trim()
             };
             Action updatePreview = delegate {
                 var draft = read();
                 string renderedSubject = ReminderMessages.Render(draft.EmailSubject, member.Nombre, due, amount);
                 string renderedBody = ReminderMessages.Render(draft.EmailBody, member.Nombre, due, amount);
                 emailPreview.Text = renderedSubject + Environment.NewLine + Environment.NewLine + renderedBody;
-                whatsappPreview.Text = PaymentReminderService.PreviewWhatsApp(draft, member.Nombre, due, amount);
+                whatsappPreview.Text = ReminderMessages.Render(draft.WhatsAppBody, member.Nombre, due, amount);
             };
             subject.TextChanged += delegate { updatePreview(); };
             body.TextChanged += delegate { updatePreview(); };
-            template.TextChanged += delegate { updatePreview(); };
-            note.TextChanged += delegate { updatePreview(); };
+            whatsappBody.TextChanged += delegate { updatePreview(); };
             updatePreview();
 
-            ReminderMessages confirmed = null;
-            bool send = Dialog(this, "Recordar cobro", "Para " + member.Nombre + ". Puedes usar {nombre}, {vencimiento} y {monto}.",
-                fields, "Enviar recordatorio", delegate {
-                    confirmed = read();
-                    return saveDefault.Checked ? service.PaymentReminders.SaveMessages(confirmed)
-                        : PaymentReminderService.ValidateMessages(confirmed);
-                });
-            return send ? confirmed : null;
+            var email = ActionButton("Enviar correo", true, null);
+            email.Click += async delegate {
+                var dialog = email.FindForm();
+                var draft = read();
+                string error = saveDefault.Checked ? reminders.SaveMessages(draft) : null;
+                if (error == null)
+                {
+                    email.Enabled = false;
+                    try { error = await reminders.SendEmailAsync(member, due, amount, draft); }
+                    finally { if (!email.IsDisposed) email.Enabled = true; }
+                }
+                ToastNotification.Show(dialog.IsDisposed || !dialog.Visible ? owner : dialog, "Recordar cobro",
+                    error ?? "Correo aceptado para envío.", error == null ? ToastType.Success : ToastType.Warning);
+            };
+            var whatsapp = ActionButton("Abrir WhatsApp", false, null);
+            whatsapp.Click += delegate {
+                var draft = read();
+                string error = saveDefault.Checked ? reminders.SaveMessages(draft) : null;
+                if (error == null) error = reminders.OpenWhatsApp(member, due, amount, draft);
+                if (error != null) ToastNotification.Show(whatsapp.FindForm(), "Recordar cobro", error, ToastType.Warning);
+            };
+
+            Dialog(this, "Recordar cobro", "Para " + member.Nombre + ". Puedes usar {nombre}, {vencimiento} y {monto}.",
+                fields, null, null, footerActions: new Control[] { email, whatsapp });
         }
 
         void Renew()

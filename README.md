@@ -10,11 +10,12 @@ En Windows, abre [la solución](WindowsFormsApp1.slnx) con Visual Studio 2026 y 
 
 ## Recordatorios de cobro
 
-En **Socios** o **Membresías**, pulsa **Recordar cobro** para revisar el aviso del socio o del titular de la familia. Puedes editar el asunto y el correo, usar `{nombre}`, `{vencimiento}` y `{monto}`, o conservar los cambios como predeterminados en tu perfil de Windows. **Enviar recordatorio** inicia el envío y GymRios muestra el resultado de cada canal.
+En **Socios** o **Membresías**, pulsa **Recordar cobro** para revisar los mensajes del socio o del titular de la familia. Puedes editar los textos, usar `{nombre}`, `{vencimiento}` y `{monto}`, o conservar los cambios como predeterminados en tu perfil de Windows.
 
-En WhatsApp, puedes elegir otra plantilla ya aprobada por Meta. Si añades una nota, la plantilla que indiques en la pantalla debe tener cuatro parámetros posicionales. Los tres primeros siguen siendo nombre, fecha y monto. El cuarto recibe la nota editable. Si dejas la nota vacía, usa una plantilla de tres parámetros.
+- **Enviar correo** envía solo el correo por SMTP.
+- **Abrir WhatsApp** abre el chat con el mensaje escrito. Pulsa **Enviar** en WhatsApp para completar ese paso. Solo necesitas iniciar sesión en WhatsApp.
 
-Configura estas variables de entorno en el equipo donde se ejecuta GymRios. Reinicia Visual Studio después de cambiarlas.
+Para enviar correos, configura estas variables de entorno en el equipo donde se ejecuta GymRios y reinicia la aplicación o Visual Studio.
 
 | Variable | Valor |
 |---|---|
@@ -22,14 +23,6 @@ Configura estas variables de entorno en el equipo donde se ejecuta GymRios. Rein
 | `GYMRIOS_SMTP_PORT` | Puerto SMTP. Predeterminado en `587` |
 | `GYMRIOS_SMTP_FROM` | Dirección de correo del remitente |
 | `GYMRIOS_SMTP_USER` y `GYMRIOS_SMTP_PASSWORD` | Credenciales SMTP, si el servidor requiere autenticación |
-| `GYMRIOS_WHATSAPP_PHONE_ID` | Identificador del número emisor de WhatsApp Business |
-| `GYMRIOS_WHATSAPP_TOKEN` | Token de Meta con permiso para enviar mensajes |
-| `GYMRIOS_WHATSAPP_TEMPLATE` | Nombre de la plantilla aprobada de recordatorio |
-| `GYMRIOS_WHATSAPP_TEMPLATE_BODY` | Texto exacto de esa plantilla, con `{{1}}`, `{{2}}`, `{{3}}` y, si aplica, `{{4}}`. Permite mostrar el mensaje completo en la vista previa. |
-| `GYMRIOS_WHATSAPP_LANGUAGE` | Idioma exacto de la plantilla, por ejemplo `es` |
-| `GYMRIOS_WHATSAPP_API_VERSION` | Versión de Graph API. Predeterminada en `v27.0` |
-
-La plantilla de WhatsApp debe tener un cuerpo con tres parámetros posicionales en este orden. Nombre, fecha de vencimiento y monto. Por ejemplo, «Hola, {{1}}. Tu membresía de GymRios vence el {{2}}. El monto de renovación es {{3}}.»
 
 ## Membresías atrasadas
 
