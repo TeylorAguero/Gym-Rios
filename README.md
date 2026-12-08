@@ -35,6 +35,8 @@ La plantilla de WhatsApp debe tener un cuerpo con tres parámetros posicionales 
 
 Una membresía pasa a **Desactivada** al cumplirse dos meses calendario desde su vencimiento. El estado se comparte con los integrantes del plan familiar. **Reactivar socio** o **Reactivar familia**, en la ficha, vuelve a habilitar el registro de entradas y da dos meses antes de una nueva desactivación. El vencimiento original se conserva. Registrar la renovación actualiza el vencimiento.
 
+En **Socios** o **Membresías**, filtra por **Desactivada** y pulsa **Reactivar** en la fila. En la demo, Marco Villalobos empieza desactivado por atraso.
+
 ## Trabajar en el proyecto
 
 - **main** contiene la versión estable.

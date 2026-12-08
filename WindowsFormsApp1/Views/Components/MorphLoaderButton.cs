@@ -16,6 +16,7 @@ namespace WindowsFormsApp1.Views.Components
         bool loading, wasEnabled, hover;
         int cornerRadius = 8;
         bool defaultButton;
+        internal Color? HoverBackColor { get; set; }
         public int CornerRadius
         {
             get { return cornerRadius; }
@@ -131,7 +132,9 @@ namespace WindowsFormsApp1.Views.Components
             g.Clear(Parent == null ? ViewColors.Surface : Parent.BackColor);
             g.SmoothingMode = SmoothingMode.AntiAlias;
             var rect = new Rectangle(0, 0, Width-1, Height-1);
-            var fill = hover && Enabled ? (primary ? Color.FromArgb(153,27,27) : ViewColors.Input) : BackColor;
+            var fill = hover && Enabled
+                ? HoverBackColor ?? (primary ? Color.FromArgb(153,27,27) : ViewColors.Input)
+                : BackColor;
             using (var path = ModalHost.Round(rect, CornerRadius + (int)((Height/2-CornerRadius)*progress)))
             using (var brush = new SolidBrush(fill))
             using (var border = new Pen(primary ? fill : Color.FromArgb(220,223,228)))

@@ -14,6 +14,9 @@ namespace WindowsFormsApp1.Views
 {
     internal sealed class Members : BufferedView, ISearchableView
     {
+        const string ReactivationColumn = "Reactivar";
+        static readonly Color ReactivationBlue = Color.FromArgb(29, 78, 216);
+        static readonly Color ReactivationHover = Color.FromArgb(30, 64, 175);
         static readonly Color Red = Color.FromArgb(185, 28, 28), Ink = Color.FromArgb(17, 24, 39), Muted = Color.FromArgb(107, 114, 128);
         static readonly CultureInfo Spanish = CultureInfo.GetCultureInfo("es-CR");
         readonly GymService service;
@@ -154,6 +157,15 @@ namespace WindowsFormsApp1.Views
                 col.SortMode = DataGridViewColumnSortMode.NotSortable;
                 col.MinimumWidth = h == "Titular" || h == "Socio" ? 156 : h == "Recordatorio" ? 112 : 85;
             }
+            grid.Columns.Add(new DataGridViewTextBoxColumn {
+                Name = ReactivationColumn, HeaderText = "Reactivación", SortMode = DataGridViewColumnSortMode.NotSortable,
+                MinimumWidth = 95, Visible = false
+            });
+            grid.CellContentClick += delegate(object sender, DataGridViewCellEventArgs e) {
+                if (e.RowIndex < 0 || e.ColumnIndex != grid.Columns[ReactivationColumn].Index) return;
+                var member = grid.Rows[e.RowIndex].Tag as Socio;
+                if (member != null && member.Desactivado) Reactivate(member);
+            };
             var tips = new MinimalToolTip();
             grid.Disposed += (s,e) => tips.Dispose();
             grid.ShowCellToolTips = false;
@@ -175,7 +187,7 @@ namespace WindowsFormsApp1.Views
             grid.CellDoubleClick += delegate(object s, DataGridViewCellEventArgs e) {
                 if (e.RowIndex < 0 || e.ColumnIndex < 0) return;
                 string column = grid.Columns[e.ColumnIndex].Name;
-                if (column != "Recordatorio" && column != "Titular" && column != "Socio" && column != "Integrantes")
+                if (column != "Recordatorio" && column != "Titular" && column != "Socio" && column != "Integrantes" && column != ReactivationColumn)
                     Profile(grid.Rows[e.RowIndex].Tag as Socio);
             };
             grid.CellClick += async delegate(object s, DataGridViewCellEventArgs e) {
@@ -250,7 +262,10 @@ namespace WindowsFormsApp1.Views
                 object[] row = family
                     ? new object[] { FamilyName(m), m.Nombre, familyMembers.Length == 0 ? "—" : familyMembers, due, tenure, Remaining(m), m.Estado, DisplayFormat.Moneda(service.GetRenewalPrice(m)), "Recordar cobro" }
                     : new object[] { m.Nombre, m.Plan, due, tenure, Remaining(m), m.Estado, DisplayFormat.Moneda(service.GetRenewalPrice(m)), "Recordar cobro" };
-                grid.Rows[grid.Rows.Add(row)].Tag = m;
+                var added = grid.Rows[grid.Rows.Add(row)];
+                added.Tag = m;
+                if (m.Desactivado)
+                    added.Cells[ReactivationColumn] = new DataGridViewButtonCell { Value = "Reactivar", FlatStyle = FlatStyle.Flat };
             }
             families.Rows.Add("Sin resultados");
             individuals.Rows.Add("Sin resultados");
@@ -271,6 +286,7 @@ namespace WindowsFormsApp1.Views
                 foreach (var grid in new[] { families, individuals })
                 {
                     int visible = 0;
+                    bool showReactivation = false;
                     for (int i = 0; i < grid.Rows.Count - 1; i++)
                     {
                         var row = grid.Rows[i];
@@ -280,9 +296,14 @@ namespace WindowsFormsApp1.Views
                             && (term.Length == 0 || new[] { m.Nombre, m.Cedula, Convert.ToString(row.Cells[0].Value), grid == families ? Convert.ToString(row.Cells["Integrantes"].Value) : "" }
                                 .Any(value => Spanish.CompareInfo.IndexOf(value ?? "", term, CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace) >= 0));
                         if (row.Visible != match) row.Visible = match;
-                        if (match) visible++;
+                        if (match)
+                        {
+                            visible++;
+                            showReactivation |= m.Desactivado;
+                        }
                     }
                     grid.Rows[grid.Rows.Count-1].Visible = visible == 0;
+                    grid.Columns[ReactivationColumn].Visible = showReactivation;
                     grid.Height = grid.ColumnHeadersHeight + Math.Max(1,visible) * grid.RowTemplate.Height + SystemInformation.HorizontalScrollBarHeight + 1;
                     grid.ClearSelection();
                 }
@@ -305,7 +326,8 @@ namespace WindowsFormsApp1.Views
                 e.Handled = true;
                 return;
             }
-            if (column != "Socio" && column != "Titular" && column != "Recordatorio") return;
+            bool reactivation = column == ReactivationColumn && e.Value != null;
+            if (column != "Socio" && column != "Titular" && column != "Recordatorio" && !reactivation) return;
             e.PaintBackground(e.ClipBounds, true);
             e.Paint(e.ClipBounds, DataGridViewPaintParts.Border);
             var g = e.Graphics;
@@ -329,11 +351,12 @@ namespace WindowsFormsApp1.Views
                 int width = Math.Min(b.Width-6, TextRenderer.MeasureText(value, grid.Font).Width + 10);
                 var r = new Rectangle(b.Left+3,b.Top+(b.Height-24)/2,width,24);
                 using (var path = Shape(r,5))
-                using (var fill = new SolidBrush(ViewColors.Input))
-                using (var pen = new Pen(ViewColors.Border)) { g.FillPath(fill,path); g.DrawPath(pen,path); }
-                TextRenderer.DrawText(g,value,grid.Font,r,Ink,center);
+                using (var fill = new SolidBrush(reactivation ? ReactivationBlue : ViewColors.Input))
+                using (var pen = new Pen(reactivation ? ReactivationBlue : ViewColors.Border)) { g.FillPath(fill,path); g.DrawPath(pen,path); }
+                TextRenderer.DrawText(g,value,grid.Font,r,reactivation ? Color.White : Ink,center);
             }
             g.Restore(prior);
+            if (reactivation) e.Paint(e.ClipBounds, DataGridViewPaintParts.Focus);
             e.Handled = true;
         }
         static TableLayoutPanel Fields()
@@ -677,7 +700,9 @@ namespace WindowsFormsApp1.Views
             bool reactivate = false;
             if (m.Desactivado)
             {
-                var action = ActionButton(m.Plan == "Plan familiar" ? "Reactivar familia" : "Reactivar socio", false, null);
+                var action = ActionButton(m.Plan == "Plan familiar" ? "Reactivar familia" : "Reactivar socio", true, null);
+                action.BackColor = ReactivationBlue;
+                action.HoverBackColor = ReactivationHover;
                 action.Click += delegate {
                     reactivate = true;
                     action.FindForm().DialogResult = DialogResult.Cancel;
@@ -687,12 +712,14 @@ namespace WindowsFormsApp1.Views
             }
             if (Dialog(this,m.Nombre,null,fields,"Editar socio",() => null))
                 EditMember(m);
-            else if (reactivate)
-            {
-                service.ReactivateMember(m);
-                Reload();
-                ToastNotification.Show(FindForm(), "Reactivación", "Se habilitó la membresía. El saldo pendiente se mantiene.", ToastType.Success);
-            }
+            else if (reactivate) Reactivate(m);
+        }
+
+        void Reactivate(Socio member)
+        {
+            service.ReactivateMember(member);
+            Reload();
+            ToastNotification.Show(FindForm(), "Reactivación", "Se habilitó la membresía. El saldo pendiente se mantiene.", ToastType.Success);
         }
 
         static Label ProfileValue(string value)

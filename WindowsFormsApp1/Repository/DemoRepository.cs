@@ -20,6 +20,7 @@ namespace WindowsFormsApp1.Repository
             DateTime hoy = DateTime.Today;
             for (int i = 0; i < nombres.Length; i++)
                 Socios.Add(new Socio { Nombre=nombres[i], Plan=i < planes.Length ? planes[i] : planes[2+i%4], Vencimiento=hoy.AddDays(i==0 ? 2 : i==1 ? 80 : i>=21 ? -(i-20) : 12+i), Nacimiento=new DateTime(1998,1,1) });
+            Socios[Socios.Count - 1].Vencimiento = hoy.AddMonths(-3);
             for (int i=0; i<5; i++)
             {
                 Socio socio = Socios[new[]{0,2,3,4,5}[i]];
