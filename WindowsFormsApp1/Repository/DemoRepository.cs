@@ -1,38 +1,10 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
+using WindowsFormsApp1.Model;
 
-namespace WindowsFormsApp1
+namespace WindowsFormsApp1.Repository
 {
-    public class Socio
-    {
-        public string Nombre, Cedula, Telefono, Correo, Descripcion, Plan;
-        public DateTime Nacimiento, Vencimiento;
-        public List<string> Integrantes = new List<string>();
-        public string Estado
-        {
-            get
-            {
-                int dias = (Vencimiento.Date - DateTime.Today).Days;
-                return dias < 0 ? "Vencida" : dias <= 7 ? "Por vencer" : "Activa";
-            }
-        }
-        public override string ToString() { return Nombre; }
-    }
-
-    public class Pago
-    {
-        public Socio Socio;
-        public string Concepto, Metodo;
-        public DateTime Fecha;
-        public int Cantidad = 1, Precio;
-        public bool Extra;
-        public int Total { get { return Cantidad * Precio; } }
-    }
-
-    public class Asistencia { public Socio Socio; public DateTime Fecha; }
-
-    public class Demo
+    internal sealed class DemoRepository
     {
         public readonly List<Socio> Socios = new List<Socio>();
         public readonly List<Pago> Pagos = new List<Pago>();
@@ -41,11 +13,7 @@ namespace WindowsFormsApp1
         {
             {"Cliente normal",16000},{"Cliente fiel",15000},{"Estudiante",14000},{"Plan familiar",14000}
         };
-        public static string Moneda(int monto)
-        {
-            return "₡" + monto.ToString("#,0", CultureInfo.InvariantCulture).Replace(',', '.');
-        }
-        public Demo()
+        public DemoRepository()
         {
             string[] nombres = {"Valeria Méndez","Adriana Vega","Diego Solís","Sofía Vargas","Daniel Rojas","Camila Mora","Emilio Soto","Lucía Salas","Gabriel Ruiz","Andrea Castro","Mateo Ríos","Ana Jiménez","Sebastián Cruz","María León","David Araya","Paula Cordero","Andrés Brenes","Laura Chaves","Luis Hidalgo","Isabel Núñez","Pablo Arias","Elena Alvarado","Carlos Molina","Natalia Acuña","Marco Villalobos"};
             string[] planes = {"Cliente normal","Plan familiar","Estudiante","Cliente fiel","Estudiante","Estudiante"};

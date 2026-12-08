@@ -1,7 +1,7 @@
 using System.Drawing;
 using System.Drawing.Drawing2D;
 
-namespace GymRios.UI.Components
+namespace WindowsFormsApp1.Views.Components
 {
     public static class MinimalIcons
     {

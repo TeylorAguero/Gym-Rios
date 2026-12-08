@@ -1,9 +1,9 @@
-﻿using System;
+using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 
-namespace GymRios.UI.Components
+namespace WindowsFormsApp1.Views.Components
 {
     public enum SkeletonMode { TableRows, Card }
 
@@ -18,7 +18,7 @@ namespace GymRios.UI.Components
         public SkeletonLoader()
         {
             DoubleBuffered = true;
-            BackColor = Color.White;
+            BackColor = ViewColors.Surface;
             SetStyle(ControlStyles.ResizeRedraw,true);
             animation.Tick += (s,e) => { offset = (offset + 5) % Math.Max(1,Width + 160); Invalidate(); };
             AccessibleName = "Cargando";
@@ -29,11 +29,11 @@ namespace GymRios.UI.Components
             base.OnPaint(e);
             if (!IsLoading) return;
             bool cards = Mode == SkeletonMode.Card;
-            Color gray = Color.FromArgb(229,231,235);
+            Color gray = ViewColors.Secondary;
             using (var shine = new LinearGradientBrush(new Rectangle(offset-160,0,160,1),gray,gray,0f))
             using (var solid = new SolidBrush(gray))
             {
-                shine.InterpolationColors = new ColorBlend { Colors = new[]{gray,Color.FromArgb(249,250,251),gray}, Positions = new[]{0f,.5f,1f} };
+                shine.InterpolationColors = new ColorBlend { Colors = new[]{gray,ViewColors.Input,gray}, Positions = new[]{0f,.5f,1f} };
                 e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
                 for (int y = 12; y < Height; y += cards ? 84 : 44)
                 {

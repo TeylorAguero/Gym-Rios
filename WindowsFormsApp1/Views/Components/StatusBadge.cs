@@ -1,9 +1,9 @@
-﻿using System;
+using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 
-namespace GymRios.UI.Components
+namespace WindowsFormsApp1.Views.Components
 {
     public enum BadgeVariant { Neutral, Success, Warning, Danger }
 

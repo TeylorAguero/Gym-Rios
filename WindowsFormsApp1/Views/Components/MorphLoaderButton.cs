@@ -4,7 +4,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 
-namespace GymRios.UI.Components
+namespace WindowsFormsApp1.Views.Components
 {
     public sealed class MorphLoaderButton : Control, IButtonControl
     {
@@ -49,7 +49,7 @@ namespace GymRios.UI.Components
             TabStop = true;
             AccessibleName = caption;
             Font = new Font("Segoe UI", 9);
-            BackColor = primary ? Color.FromArgb(185,28,28) : Color.White;
+            BackColor = primary ? Color.FromArgb(185,28,28) : ViewColors.Secondary;
             ForeColor = primary ? Color.White : Color.FromArgb(20,20,20);
             Cursor = Cursors.Hand;
             DoubleBuffered = true;
@@ -128,10 +128,10 @@ namespace GymRios.UI.Components
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
-            g.Clear(Parent == null ? Color.White : Parent.BackColor);
+            g.Clear(Parent == null ? ViewColors.Surface : Parent.BackColor);
             g.SmoothingMode = SmoothingMode.AntiAlias;
             var rect = new Rectangle(0, 0, Width-1, Height-1);
-            var fill = hover && Enabled ? (primary ? Color.FromArgb(153,27,27) : Color.WhiteSmoke) : BackColor;
+            var fill = hover && Enabled ? (primary ? Color.FromArgb(153,27,27) : ViewColors.Input) : BackColor;
             using (var path = ModalHost.Round(rect, CornerRadius + (int)((Height/2-CornerRadius)*progress)))
             using (var brush = new SolidBrush(fill))
             using (var border = new Pen(primary ? fill : Color.FromArgb(220,223,228)))

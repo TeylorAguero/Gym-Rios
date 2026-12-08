@@ -5,7 +5,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 
-namespace GymRios.UI.Components
+namespace WindowsFormsApp1.Views.Components
 {
     public enum ToastType { Success, Error, Info, Warning }
 
@@ -33,7 +33,7 @@ namespace GymRios.UI.Components
             StartPosition = FormStartPosition.Manual;
             TopMost = true;
             DoubleBuffered = true;
-            BackColor = Color.White;
+            BackColor = ViewColors.Surface;
             Size = new Size(336, Math.Max(74, 45 + TextRenderer.MeasureText(message,messageFont,new Size(250,0),TextFormatFlags.WordBreak).Height));
             using (var path = ModalHost.Round(ClientRectangle,8)) Region = new Region(path);
             Opacity = 0;

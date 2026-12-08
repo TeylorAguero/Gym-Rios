@@ -1,4 +1,5 @@
-using GymRios.UI.Components;
+using WindowsFormsApp1.Controller;
+using WindowsFormsApp1.Views.Components;
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -6,11 +7,11 @@ using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
-namespace WindowsFormsApp1
+namespace WindowsFormsApp1.Views
 {
     public partial class Form1 : Form
     {
-        readonly Demo data = new Demo();
+        readonly NavigationController controller;
         readonly Panel content = new Panel(), side = new Panel(), top = new Panel();
         readonly TextBox search = new TextBox();
         readonly Label crumb = new Label();
@@ -36,6 +37,7 @@ namespace WindowsFormsApp1
 
         public Form1()
         {
+            controller = Program.CreateController();
             InitializeComponent();
             DoubleBuffered = true;
             searchDelay.Tick += (s,e) => {
@@ -59,13 +61,13 @@ namespace WindowsFormsApp1
             Size = new Size(1360,850);
             StartPosition = FormStartPosition.CenterScreen;
             WindowState = FormWindowState.Maximized;
-            BackColor = Color.FromArgb(248,249,250);
+            BackColor = ViewColors.Surface;
             side.Dock = DockStyle.Left;
             side.Width = 218;
             side.BackColor = ink;
             top.Height = 58;
             top.Dock = DockStyle.Top;
-            top.BackColor = Color.White;
+            top.BackColor = ViewColors.Surface;
             content.Dock = DockStyle.Fill;
             Controls.Add(content); Controls.Add(top); Controls.Add(side);
             BuildSidebar(); BuildHeader(); Navigate("Resumen");
@@ -129,13 +131,13 @@ namespace WindowsFormsApp1
         void BuildHeader()
         {
             var trail = new FlowLayoutPanel { AutoSize=true, AutoSizeMode=AutoSizeMode.GrowAndShrink,
-                WrapContents=false, Location=new Point(22,17), BackColor=Color.White };
+                WrapContents=false, Location=new Point(22,17), BackColor=ViewColors.Surface };
             var section = new Label { Text="Gestión", ForeColor=Color.DimGray, AutoSize=true };
             var separator = new Label { Text="›", ForeColor=Color.Gray, AutoSize=true };
             crumb.AutoSize=true;
             trail.Controls.AddRange(new Control[]{section, separator, crumb});
             top.Controls.Add(trail);
-            var box=new Panel {Width=229,Height=32,BackColor=Color.FromArgb(247,248,249)};
+            var box=new Panel {Width=229,Height=32,BackColor=ViewColors.Input};
             top.Controls.Add(box);
             box.Paint+=(s,e)=>MinimalIcons.Draw(e.Graphics,"search",new Rectangle(9,7,18,18),Color.DimGray);
             search.BorderStyle=BorderStyle.None; search.BackColor=box.BackColor; search.SetBounds(37,6,139,23);
@@ -161,7 +163,7 @@ namespace WindowsFormsApp1
             var avatar=Circle(top,0,10,36,"GR",Color.FromArgb(254,226,226),red);
             Action layout=()=>{avatar.Left=top.Width-57; box.Location=new Point(avatar.Left-246,13);};
             top.Resize+=(s,e)=>layout(); layout();
-            top.Paint+=(s,e)=>e.Graphics.DrawLine(Pens.Gainsboro,0,top.Height-1,top.Width,top.Height-1);
+            top.Paint+=(s,e)=> { using (var separatorPen = new Pen(ViewColors.Border)) e.Graphics.DrawLine(separatorPen,0,top.Height-1,top.Width,top.Height-1); };
         }
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
@@ -176,7 +178,7 @@ namespace WindowsFormsApp1
         }
         void Navigate(string destination,string query)
         {
-            string page=destination=="Vencimientos"?"Membresías":destination=="Pagos del mes"?"Registro de pagos":destination;
+            string page = NavigationController.PageFor(destination);
             if(!navigation.ContainsKey(page)) return;
             crumb.Text=page;
             foreach(var entry in navigation)
@@ -185,10 +187,9 @@ namespace WindowsFormsApp1
                 entry.Value.BackColor=selected?Color.FromArgb(58,24,27):ink;
                 entry.Value.ForeColor=selected?Color.White:Color.FromArgb(156,163,175);
             }
-            BufferedView view;
-            if(page=="Resumen") view=new Dashboard(data,Navigate,()=>{if(Members.NewMember(this,data)) Navigate("Resumen");});
-            else if(page=="Socios"||page=="Membresías") view=new Members(data,page=="Membresías",query,destination=="Vencimientos");
-            else view=new Records(data,page,destination=="Pagos del mes");
+            var view = controller.CreateView(destination, query, Navigate, () => {
+                if (controller.NewMember(this)) Navigate("Resumen");
+            });
             content.SuspendLayout();
             ClearPlaceholder();
             if(activeView!=null) activeView.Dispose();
