@@ -26,5 +26,13 @@ namespace WindowsFormsApp1.Properties
                 return defaultInstance;
             }
         }
+
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("")]
+        public string ReminderMessagesJson
+        {
+            get { return (string)this["ReminderMessagesJson"]; }
+            set { this["ReminderMessagesJson"] = value; }
+        }
     }
 }

@@ -1,3 +1,6 @@
+using WindowsFormsApp1.Model;
+using WindowsFormsApp1.Services;
+using WindowsFormsApp1.Views.Components;
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -6,15 +9,14 @@ using System.Globalization;
 using System.Linq;
 using System.Windows.Forms;
 
-namespace WindowsFormsApp1
+namespace WindowsFormsApp1.Views
 {
-    internal class Records : UserControl
+    internal class Records : BufferedView, ISearchableView
     {
         static readonly Color Red = Color.FromArgb(185,28,28), Ink = Color.FromArgb(17,24,39),
-            Muted = Color.FromArgb(100,108,120), Line = Color.FromArgb(229,231,235),
-            Canvas = Color.FromArgb(248,249,250);
+            Muted = Color.FromArgb(100,108,120), Line = ViewColors.Border;
         static readonly CultureInfo Spanish = CultureInfo.GetCultureInfo("es-CR");
-        readonly Demo db;
+        readonly GymService service;
         readonly string page;
         readonly TableLayoutPanel layout;
         readonly bool currentMonth;
@@ -22,16 +24,45 @@ namespace WindowsFormsApp1
         TextBox search;
         ComboBox month, type;
         DataGridView grid;
-        Label total, count;
+        Label total, count, unitsSold, calendarCount;
+        TableLayoutPanel calendarMonths;
+        readonly Dictionary<DateTime,int> calendarCounts = new Dictionary<DateTime,int>();
+        string query = "";
 
-        internal Records(Demo db, string page, bool currentMonth)
+        public void FiltrarPorTexto(string text)
         {
-            this.db = db;
+            query=(text??"").Trim();
+            if(page=="Asistencia") FilterCalendar();
+            else Filter();
+        }
+
+        bool MatchesMember(Socio member)
+        {
+            return (member==null?"Sin cliente":member.Nombre).IndexOf(query,StringComparison.CurrentCultureIgnoreCase)>=0;
+        }
+
+        void FilterCalendar()
+        {
+            calendarCounts.Clear();
+            int entries=0;
+            foreach(var visit in service.Entradas.Where(v=>v.Fecha.Year==year && MatchesMember(v.Socio)))
+            {
+                int visits; calendarCounts.TryGetValue(visit.Fecha.Date,out visits);
+                calendarCounts[visit.Fecha.Date]=visits+1;
+                entries++;
+            }
+            calendarCount.Text=entries+(entries==1?" entrada":" entradas");
+            foreach(Control tile in calendarMonths.Controls) tile.Invalidate();
+        }
+
+        internal Records(GymService service, string page, bool currentMonth)
+        {
+            this.service = service;
             this.page = page;
             this.currentMonth = currentMonth;
             Dock = DockStyle.Fill;
             AutoScroll = true;
-            BackColor = Canvas;
+            BackColor = ViewColors.Surface;
             Font = new Font("Segoe UI", 9);
             layout = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1,
                 Padding = new Padding(22,16,22,20), MinimumSize = new Size(740,0) };
@@ -54,14 +85,15 @@ namespace WindowsFormsApp1
 
         sealed class Card : Panel
         {
-            public Card() { BackColor = Canvas; DoubleBuffered = true; }
+            public Card() { BackColor = ViewColors.Surface; DoubleBuffered = true; ResizeRedraw = true; }
             protected override void OnPaintBackground(PaintEventArgs e)
             {
                 base.OnPaintBackground(e);
                 e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
                 using (var path = Shape(new Rectangle(0,0,Width-1,Height-1),9))
                 using (var pen = new Pen(Line))
-                { e.Graphics.FillPath(Brushes.White,path); e.Graphics.DrawPath(pen,path); }
+                using (var fill = new SolidBrush(ViewColors.Surface))
+                { e.Graphics.FillPath(fill,path); e.Graphics.DrawPath(pen,path); }
             }
         }
 
@@ -72,20 +104,16 @@ namespace WindowsFormsApp1
                 Font = new Font("Segoe UI",size,bold ? FontStyle.Bold : FontStyle.Regular) };
         }
 
-        static Button ActionButton(string value, bool primary, Action click)
+        static MorphLoaderButton ActionButton(string value, bool primary, Action click)
         {
-            var b = new Button { Text = value, AutoSize = true, MinimumSize = new Size(36,32),
-                FlatStyle = FlatStyle.Flat, BackColor = primary ? Red : Color.White,
-                ForeColor = primary ? Color.White : Ink, Cursor = Cursors.Hand, Padding = new Padding(6,0,6,0) };
-            b.FlatAppearance.BorderColor = primary ? Red : Line;
-            b.FlatAppearance.MouseOverBackColor = primary ? Color.FromArgb(153,27,27) : Canvas;
-            b.Click += (s,e) => click();
-            return b;
+            var button = MorphLoaderButton.ForAction(value,primary);
+            if (click != null) button.Click += (s,e) => click();
+            return button;
         }
 
         static ComboBox Choices(IEnumerable<string> values)
         {
-            var c = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, IntegralHeight = true };
+            var c = new ComboBox { BackColor = ViewColors.Input, DropDownStyle = ComboBoxStyle.DropDownList, IntegralHeight = true };
             c.Items.AddRange(values.Cast<object>().ToArray());
             if (c.Items.Count > 0) c.SelectedIndex = 0;
             return c;
@@ -111,10 +139,10 @@ namespace WindowsFormsApp1
             var heading = new Panel();
             var actions = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Dock = DockStyle.Right, Padding = new Padding(0,6,0,0) };
             if (!attendance && !extra)
-                actions.Controls.Add(ActionButton("Registrar extra",false, () => { if (Payment(db,FindForm(),true)) Build(); }));
+                actions.Controls.Add(ActionButton("Registrar extra",false, () => { if (Payment(service,FindForm(),true)) Build(); }));
             actions.Controls.Add(ActionButton(attendance ? "+ Registrar entrada" : extra ? "+ Registrar extra" : "+ Registrar pago",true, () => {
                 if (attendance) Entry(DateTime.Today);
-                else if (Payment(db,FindForm(),extra)) Build();
+                else if (Payment(service,FindForm(),extra)) Build();
             }));
             var title = TextLabel(page,21,true); title.SetBounds(0,0,320,39);
             var sub = TextLabel(attendance ? "Selecciona un día para consultar o registrar entradas." :
@@ -132,20 +160,19 @@ namespace WindowsFormsApp1
         {
             var card = new Card();
             var title = TextLabel(year.ToString(),18,true); title.SetBounds(16,10,110,32);
-            int entries = db.Entradas.Count(a => a.Fecha.Year == year);
-            var subtitle = TextLabel(entries + (entries == 1 ? " entrada" : " entradas"),10); subtitle.SetBounds(17,43,220,24);
-            var nav = new FlowLayoutPanel { AutoSize = true, Anchor = AnchorStyles.Top | AnchorStyles.Right, WrapContents = false };
+            var subtitle = calendarCount = TextLabel("",10); subtitle.SetBounds(17,43,220,24);
+            var nav = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, BackColor = ViewColors.Surface, Anchor = AnchorStyles.Top | AnchorStyles.Right, WrapContents = false };
             nav.Controls.Add(ActionButton("‹",false,() => { if (year > 1) { year--; Build(); } }));
             nav.Controls.Add(ActionButton("Año actual",false,() => { year = DateTime.Today.Year; Build(); }));
             nav.Controls.Add(ActionButton("›",false,() => { if (year < 9999) { year++; Build(); } }));
             card.Controls.AddRange(new Control[] {title,subtitle,nav});
             card.Resize += (s,e) => nav.Location = new Point(card.Width-nav.Width-14,18);
-            var months = new TableLayoutPanel { BackColor = Color.White, ColumnCount = 6, RowCount = 2,
+            var months = calendarMonths = new TableLayoutPanel { BackColor = ViewColors.Surface, ColumnCount = 6, RowCount = 2,
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right, Location = new Point(10,80), Height = 436 };
             for (int n=0;n<6;n++) months.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100f/6));
             months.RowStyles.Add(new RowStyle(SizeType.Percent,50)); months.RowStyles.Add(new RowStyle(SizeType.Percent,50));
-            var counts = db.Entradas.Where(a => a.Fecha.Year == year).GroupBy(a => a.Fecha.Date).ToDictionary(g => g.Key,g => g.Count());
-            for (int n=0;n<12;n++) months.Controls.Add(new MonthTile(new DateTime(year,n+1,1),counts,Day),n%6,n/6);
+            for (int n=0;n<12;n++) months.Controls.Add(new MonthTile(new DateTime(year,n+1,1),calendarCounts,Day),n%6,n/6);
+            FilterCalendar();
             card.Controls.Add(months);
             card.Resize += (s,e) => months.Width = card.Width-20;
             Section(card,544);
@@ -158,12 +185,13 @@ namespace WindowsFormsApp1
             readonly Action<DateTime> select;
             readonly int offset;
             const int DaysTop = 48, RowHeight = 25;
-            int focusedDay = 1;
+            readonly MinimalToolTip tips = new MinimalToolTip();
+            int hoveredDay, focusedDay = 1;
             public MonthTile(DateTime first, Dictionary<DateTime,int> counts, Action<DateTime> select)
             {
                 this.first=first; this.counts=counts; this.select=select;
                 offset=((int)first.DayOfWeek+6)%7;
-                Dock=DockStyle.Fill; Margin=new Padding(2); BackColor=Color.White;
+                Dock=DockStyle.Fill; Margin=new Padding(2); BackColor=ViewColors.Surface;
                 DoubleBuffered=true; TabStop=true; Cursor=Cursors.Hand;
                 AccessibleName=first.ToString("MMMM yyyy",Spanish);
             }
@@ -201,13 +229,37 @@ namespace WindowsFormsApp1
                 int area=Width-4, left=2+col*area/7;
                 return new Rectangle(left,top,Math.Max(1,2+(col+1)*area/7-left),height);
             }
+            int DayAt(Point point)
+            {
+                if (point.Y < DaysTop || point.X < 2 || point.X >= Width-2) return 0;
+                int col = Math.Min(6,((point.X-1)*7-1)/(Width-4));
+                int day = (point.Y-DaysTop)/RowHeight*7+col-offset+1;
+                return day >= 1 && day <= DateTime.DaysInMonth(first.Year,first.Month) ? day : 0;
+            }
+            protected override void OnMouseMove(MouseEventArgs e)
+            {
+                base.OnMouseMove(e);
+                int day = DayAt(e.Location);
+                if (day == hoveredDay) return;
+                hoveredDay = day;
+                if (day == 0) { tips.ShowAt(this,null,Point.Empty); return; }
+                var date = first.AddDays(day-1);
+                int visits;
+                counts.TryGetValue(date,out visits);
+                tips.ShowAt(this,date.ToString("d 'de' MMMM",Spanish) + " · " + visits + (visits == 1 ? " entrada" : " entradas"),new Point(e.X,e.Y+18));
+            }
+            protected override void OnMouseLeave(EventArgs e)
+            {
+                base.OnMouseLeave(e);
+                hoveredDay = 0;
+                tips.ShowAt(this,null,Point.Empty);
+            }
+            protected override void Dispose(bool disposing) { if (disposing) tips.Dispose(); base.Dispose(disposing); }
             protected override void OnMouseClick(MouseEventArgs e)
             {
                 base.OnMouseClick(e);
-                if(e.Y<DaysTop || e.X<2 || e.X>=Width-2) return;
-                int col=Math.Min(6,((e.X-1)*7-1)/(Width-4));
-                int day=(e.Y-DaysTop)/RowHeight*7+col-offset+1;
-                if(day>=1 && day<=DateTime.DaysInMonth(first.Year,first.Month)) { focusedDay=day; select(first.AddDays(day-1)); }
+                int day = DayAt(e.Location);
+                if (day != 0) { focusedDay=day; select(first.AddDays(day-1)); }
             }
             protected override bool IsInputKey(Keys keyData)
             { return keyData==Keys.Left || keyData==Keys.Right || keyData==Keys.Up || keyData==Keys.Down || base.IsInputKey(keyData); }
@@ -224,42 +276,24 @@ namespace WindowsFormsApp1
 
         static void KpiIcon(Panel card,bool bag)
         {
-            var icon=new Panel { Size=new Size(34,34),BackColor=Color.White };
-            icon.Paint+=(s,e)=>{
-                var g=e.Graphics; g.SmoothingMode=SmoothingMode.AntiAlias;
-                using(var fill=new SolidBrush(Color.FromArgb(254,242,242))) g.FillEllipse(fill,0,0,33,33);
-                using(var pen=new Pen(Red,1.6f))
-                {
-                    if(bag)
-                    {
-                        g.DrawRectangle(pen,10,13,14,12);
-                        g.DrawArc(pen,13,8,8,10,180,180);
-                    }
-                    else
-                    {
-                        g.DrawRectangle(pen,8,11,17,13);
-                        g.DrawRectangle(pen,19,15,6,5);
-                    }
-                }
-            };
-            card.Controls.Add(icon);
-            card.Resize+=(s,e)=>icon.Location=new Point(card.Width-49,12);
+            card.Paint+=(s,e)=>MinimalIcons.Draw(e.Graphics,bag?"bag":"wallet",
+                new Rectangle(card.Width-36,12,20,20),MinimalIcons.KpiColor);
         }
         void Payments(bool extra)
         {
             var kpis=new TableLayoutPanel { ColumnCount=2,RowCount=1 };
             kpis.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50)); kpis.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));
-            var data=db.Pagos.Where(p=>!extra || p.Extra && p.Fecha.Year==DateTime.Today.Year && p.Fecha.Month==DateTime.Today.Month).ToList();
+            var data=service.Pagos.Where(p=>!extra || p.Extra && p.Fecha.Year==DateTime.Today.Year && p.Fecha.Month==DateTime.Today.Month).ToList();
             var kpi=new Card { Dock=DockStyle.Fill,Margin=new Padding(0,0,6,0) };
             var label=TextLabel(extra?"Total de extras":"Total de pagos",10,true); label.SetBounds(16,9,200,23);
-            total=TextLabel(Demo.Moneda(data.Sum(p=>p.Total)),20,true); total.SetBounds(16,34,260,38);
+            total=TextLabel(DisplayFormat.Moneda(data.Sum(p=>p.Total)),20,true); total.SetBounds(16,34,260,38);
             count=TextLabel(data.Count+(extra?" ventas registradas":" pagos registrados"),9); count.SetBounds(16,74,240,22);
             kpi.Controls.AddRange(new Control[]{label,total,count}); kpis.Controls.Add(kpi,0,0); KpiIcon(kpi,false);
             if(extra)
             {
                 var units=new Card { Dock=DockStyle.Fill,Margin=new Padding(6,0,0,0) };
                 var name=TextLabel("Unidades vendidas",10,true); name.SetBounds(16,9,200,23);
-                var number=TextLabel(data.Sum(p=>p.Cantidad).ToString(),20,true); number.SetBounds(16,34,240,38);
+                var number=unitsSold=TextLabel(data.Sum(p=>p.Cantidad).ToString(),20,true); number.SetBounds(16,34,240,38);
                 var period=TextLabel("En el mes",9); period.SetBounds(16,74,200,22);
                 units.Controls.AddRange(new Control[]{name,number,period}); kpis.Controls.Add(units,1,0); KpiIcon(units,true);
             }
@@ -269,14 +303,14 @@ namespace WindowsFormsApp1
             history.Controls.Add(title);
             if(!extra)
             {
-                search=new TextBox { Dock=DockStyle.Top };
+                search=new TextBox { BackColor=ViewColors.Input, Dock=DockStyle.Top };
                 search.HandleCreated+=(s,e)=>SendMessage(search.Handle,0x1501,IntPtr.Zero,"Buscar por nombre");
-                var dates=db.Pagos.Select(p=>new DateTime(p.Fecha.Year,p.Fecha.Month,1)).Concat(new[]{new DateTime(DateTime.Today.Year,DateTime.Today.Month,1)})
+                var dates=service.Pagos.Select(p=>new DateTime(p.Fecha.Year,p.Fecha.Month,1)).Concat(new[]{new DateTime(DateTime.Today.Year,DateTime.Today.Month,1)})
                     .Distinct().OrderByDescending(d=>d).Select(d=>d.ToString("MMMM yyyy",Spanish));
                 month=Choices(new[]{"Todos los meses"}.Concat(dates));
                 if(currentMonth) month.SelectedItem=DateTime.Today.ToString("MMMM yyyy",Spanish);
                 type=Choices(new[]{"Todos los tipos","Membresía","Extra"});
-                var filters=new TableLayoutPanel { BackColor=Color.White,ColumnCount=3,RowCount=2,Location=new Point(15,52),Height=54 };
+                var filters=new TableLayoutPanel { BackColor=ViewColors.Surface,ColumnCount=3,RowCount=2,Location=new Point(15,52),Height=54 };
                 filters.RowStyles.Add(new RowStyle(SizeType.Absolute,22));
                 filters.RowStyles.Add(new RowStyle(SizeType.Percent,100));
                 string[] labels={"Cliente","Mes","Tipo de pago"}; Control[] fields={search,month,type};
@@ -290,13 +324,16 @@ namespace WindowsFormsApp1
                 history.Controls.Add(filters); history.Resize+=(s,e)=>filters.Width=history.Width-30;
             }
             grid=new DataGridView { ReadOnly=true,AllowUserToAddRows=false,AllowUserToDeleteRows=false,AllowUserToResizeRows=false,
-                RowHeadersVisible=false,BackgroundColor=Color.White,BorderStyle=BorderStyle.None,EnableHeadersVisualStyles=false,
+                RowHeadersVisible=false,BackgroundColor=ViewColors.Surface,BorderStyle=BorderStyle.None,EnableHeadersVisualStyles=false,
                 CellBorderStyle=DataGridViewCellBorderStyle.SingleHorizontal,ColumnHeadersBorderStyle=DataGridViewHeaderBorderStyle.None,
-                GridColor=Color.FromArgb(243,244,246),SelectionMode=DataGridViewSelectionMode.FullRowSelect,MultiSelect=false,
+                GridColor=ViewColors.Border,SelectionMode=DataGridViewSelectionMode.FullRowSelect,MultiSelect=false,
                 AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.Fill,ColumnHeadersHeight=36,Location=new Point(12,extra?55:122) };
             grid.DefaultCellStyle.SelectionBackColor=Color.FromArgb(253,242,242); grid.DefaultCellStyle.SelectionForeColor=Ink;
+            grid.DefaultCellStyle.BackColor=ViewColors.Surface;
             grid.DefaultCellStyle.Padding=new Padding(5,0,3,0); grid.DefaultCellStyle.ForeColor=Ink;
-            grid.ColumnHeadersDefaultCellStyle.BackColor=Color.FromArgb(249,250,251);
+            grid.ColumnHeadersDefaultCellStyle.BackColor=ViewColors.Secondary;
+            grid.ColumnHeadersDefaultCellStyle.SelectionBackColor=ViewColors.Secondary;
+            grid.ColumnHeadersDefaultCellStyle.SelectionForeColor=Muted;
             grid.ColumnHeadersDefaultCellStyle.ForeColor=Muted; grid.RowTemplate.Height=48;
             var headers=extra?new[]{"Concepto","Cantidad","Precio unitario","Fecha","Método","Total"}:new[]{"Cliente","Concepto","Fecha","Método","Monto"};
             foreach(var h in headers) { var col=grid.Columns[grid.Columns.Add(h,h)]; col.SortMode=DataGridViewColumnSortMode.NotSortable; }
@@ -310,14 +347,20 @@ namespace WindowsFormsApp1
             history.Controls.Add(grid);
             history.Resize+=(s,e)=>grid.Size=new Size(history.Width-24,history.Height-grid.Top-10);
             Section(history,(extra?100:167)+Math.Min(10,Math.Max(3,data.Count))*48);
-            if(extra)
-                foreach(var p in data.OrderByDescending(p=>p.Fecha))
-                    grid.Rows.Add(p.Concepto,p.Cantidad,Demo.Moneda(p.Precio),p.Fecha.ToString("d MMM yyyy",Spanish),p.Metodo,Demo.Moneda(p.Total));
-            else
+            foreach(var payment in data.OrderByDescending(p=>p.Fecha))
+            {
+                string date=payment.Fecha.ToString("d MMM yyyy",Spanish);
+                int index=extra
+                    ?grid.Rows.Add(payment.Concepto,payment.Cantidad,DisplayFormat.Moneda(payment.Precio),date,payment.Metodo,DisplayFormat.Moneda(payment.Total))
+                    :grid.Rows.Add(payment.Socio==null?"Sin cliente":payment.Socio.Nombre,
+                        payment.Concepto+(payment.Extra?"\nExtra · "+payment.Cantidad+(payment.Cantidad==1?" unidad":" unidades"):""),date,payment.Metodo,DisplayFormat.Moneda(payment.Total));
+                grid.Rows[index].Tag=payment;
+            }
+            if(!extra)
             {
                 search.TextChanged+=(s,e)=>Filter(); month.SelectedIndexChanged+=(s,e)=>Filter(); type.SelectedIndexChanged+=(s,e)=>Filter();
-                Filter();
             }
+            Filter();
             grid.ClearSelection();
         }
 
@@ -326,22 +369,30 @@ namespace WindowsFormsApp1
 
         void Filter()
         {
-            var data=db.Pagos.Where(p=>(p.Socio==null?"Sin cliente":p.Socio.Nombre).IndexOf(search.Text.Trim(),StringComparison.CurrentCultureIgnoreCase)>=0
-                && (month.SelectedIndex==0 || p.Fecha.ToString("MMMM yyyy",Spanish)==(string)month.SelectedItem)
-                && (type.SelectedIndex==0 || p.Extra==(type.SelectedIndex==2))).OrderByDescending(p=>p.Fecha).ToList();
-            grid.Rows.Clear();
-            foreach(var p in data)
+            bool extra=page=="Pagos extra";
+            int visible=0, amount=0; long units=0;
+            foreach(DataGridViewRow row in grid.Rows)
             {
-                int i=grid.Rows.Add(p.Socio==null?"Sin cliente":p.Socio.Nombre,p.Concepto+(p.Extra?"\nExtra · "+p.Cantidad+(p.Cantidad==1?" unidad":" unidades"):""),
-                    p.Fecha.ToString("d MMM yyyy",Spanish),p.Metodo,Demo.Moneda(p.Total));
-                grid.Rows[i].Tag=p.Socio;
+                var payment=(Pago)row.Tag;
+                string name=payment.Socio==null?"Sin cliente":payment.Socio.Nombre;
+                bool match=MatchesMember(payment.Socio) && (extra ||
+                    (name.IndexOf(search.Text.Trim(),StringComparison.CurrentCultureIgnoreCase)>=0 &&
+                    (month.SelectedIndex==0 || payment.Fecha.ToString("MMMM yyyy",Spanish)==(string)month.SelectedItem) &&
+                    (type.SelectedIndex==0 || payment.Extra==(type.SelectedIndex==2))));
+                row.Visible=match;
+                if(match) { visible++; amount+=payment.Total; units+=payment.Cantidad; }
             }
-            total.Text=Demo.Moneda(data.Sum(p=>p.Total)); count.Text=data.Count+(data.Count==1?" pago registrado":" pagos registrados"); grid.ClearSelection();
+            total.Text=DisplayFormat.Moneda(amount);
+            count.Text=visible+(extra?(visible==1?" venta registrada":" ventas registradas"):(visible==1?" pago registrado":" pagos registrados"));
+            if(extra) unitsSold.Text=units.ToString();
+            grid.ClearSelection();
         }
 
         void PaintClient(object sender,DataGridViewCellPaintingEventArgs e)
         {
-            if(e.RowIndex<0 || e.ColumnIndex!=0 || grid.Rows[e.RowIndex].Tag==null) return;
+            if(e.RowIndex<0 || e.ColumnIndex!=0) return;
+            var payment=grid.Rows[e.RowIndex].Tag as Pago;
+            if(payment==null || payment.Socio==null) return;
             e.PaintBackground(e.ClipBounds,true);
             var bounds=e.CellBounds;
             var circle=new Rectangle(bounds.Left+6,bounds.Top+(bounds.Height-28)/2,28,28);
@@ -356,16 +407,15 @@ namespace WindowsFormsApp1
             e.Paint(e.ClipBounds,DataGridViewPaintParts.Border); e.Handled=true;
         }
 
-        sealed class Dialog : Form
+        sealed class Dialog : HostedDialog
         {
             readonly TableLayoutPanel body;
             readonly FlowLayoutPanel buttons;
             public Dialog(string title,int height)
             {
-                Text=title; Font=new Font("Segoe UI",10); BackColor=Color.White; ForeColor=Ink;
+                Text=title; Font=new Font("Segoe UI",10); BackColor=ViewColors.Surface; ForeColor=Ink;
                 ClientSize=new Size(430,height); FormBorderStyle=FormBorderStyle.None; ShowInTaskbar=false;
                 StartPosition=FormStartPosition.CenterParent;
-                using(var shape=Shape(ClientRectangle,10)) Region=new Region(shape);
                 var heading=TextLabel(title,16,true); heading.SetBounds(22,15,345,38);
                 var close=ActionButton("×",false,Close); close.Location=new Point(376,16);
                 buttons=new FlowLayoutPanel { Dock=DockStyle.Bottom,FlowDirection=FlowDirection.RightToLeft,Height=58,Padding=new Padding(12,3,15,0) };
@@ -383,20 +433,21 @@ namespace WindowsFormsApp1
                 int n=body.RowCount; body.RowCount+=2;
                 body.RowStyles.Add(new RowStyle(SizeType.Absolute,21)); body.RowStyles.Add(new RowStyle(SizeType.Absolute,height));
                 field.Dock=DockStyle.Fill; field.Margin=new Padding(2,0,3,6);
+                if (field is TextBox || field is ComboBox || field is NumericUpDown || field is ListBox)
+                    field.BackColor = ViewColors.Input;
                 body.Controls.Add(l,0,n); body.Controls.Add(field,0,n+1);
             }
             public void Submit(string caption,Func<bool> save)
             {
-                var action=ActionButton(caption,true,()=>{ if(save()) DialogResult=DialogResult.OK; });
+                var action=ActionButton(caption,true,null);
+                action.Click += (s,e) => action.Run(() => { if(save()) DialogResult=DialogResult.OK; });
                 buttons.Controls.Add(action); buttons.Controls.SetChildIndex(action,0); AcceptButton=action;
             }
             public bool Open(Form owner)
             {
-                if(owner==null) return ShowDialog()==DialogResult.OK;
-                using(var shade=new Form { FormBorderStyle=FormBorderStyle.None,ShowInTaskbar=false,StartPosition=FormStartPosition.Manual,Bounds=owner.Bounds,BackColor=Color.Black,Opacity=.3 })
-                { shade.Show(owner); return ShowDialog(shade)==DialogResult.OK; }
+                return ModalHost.ShowModal(owner,this)==DialogResult.OK;
             }
-            public bool Error(string text) { MessageBox.Show(this,text,Text,MessageBoxButtons.OK,MessageBoxIcon.Information); return false; }
+            public bool Error(string text) { ToastNotification.Show(this,Text,text,ToastType.Warning); return false; }
         }
 
         void Day(DateTime date)
@@ -404,7 +455,7 @@ namespace WindowsFormsApp1
             bool register;
             using(var dialog=new Dialog(date.ToString("d 'de' MMMM 'de' yyyy",Spanish),360))
             {
-                var visits=db.Entradas.Where(v=>v.Fecha.Date==date).OrderBy(v=>v.Fecha).ToList();
+                var visits=service.Entradas.Where(v=>v.Fecha.Date==date && MatchesMember(v.Socio)).OrderBy(v=>v.Fecha).ToList();
                 var list=new ListBox { BorderStyle=BorderStyle.FixedSingle };
                 foreach(var v in visits) list.Items.Add(v.Fecha.ToString("HH:mm")+"    "+v.Socio.Nombre);
                 if(visits.Count==0) list.Items.Add("No hay entradas registradas.");
@@ -418,24 +469,29 @@ namespace WindowsFormsApp1
         {
             using(var dialog=new Dialog("Registrar entrada",306))
             {
-                var members=db.Socios.OrderBy(s=>s.Nombre).ToList();
+                var members=service.Socios.OrderBy(s=>s.Nombre).ToList();
                 var who=Choices(members.Select(s=>s.Nombre));
                 var when=new DateTimePicker { Value=date.Date.Add(DateTime.Now.TimeOfDay),Format=DateTimePickerFormat.Custom,CustomFormat="dd/MM/yyyy HH:mm" };
                 dialog.Field("Socio",who); dialog.Field("Fecha y hora",when);
                 dialog.Submit("Registrar entrada",()=>{
                     if(who.SelectedIndex<0) return dialog.Error("Selecciona un socio para registrar su entrada.");
-                    db.Entradas.Add(new Asistencia { Socio=members[who.SelectedIndex], Fecha=when.Value });
+                    string error = service.RegisterAttendance(members[who.SelectedIndex], when.Value);
+                    if (error != null) return dialog.Error(error);
                     year=when.Value.Year; return true;
                 });
-                if(dialog.Open(FindForm())) Build();
+                if(dialog.Open(FindForm()))
+                {
+                    ToastNotification.Show(FindForm(),"Asistencia","Se registró la entrada del socio.",ToastType.Success);
+                    Build();
+                }
             }
         }
 
-        static bool Payment(Demo db, Form owner,bool extra)
+        static bool Payment(GymService service, Form owner,bool extra)
         {
             using(var dialog=new Dialog(extra?"Registrar extra":"Registrar pago",extra?490:365))
             {
-                var members=db.Socios.OrderBy(s=>s.Nombre).ToList();
+                var members=service.Socios.OrderBy(s=>s.Nombre).ToList();
                 var names=members.Select(s=>s.Nombre);
                 var who=Choices(extra?new[]{"Sin cliente"}.Concat(names):names);
                 var concept=new TextBox();
@@ -447,21 +503,23 @@ namespace WindowsFormsApp1
                 if(extra) { dialog.Field("Concepto",concept); dialog.Field("Cantidad",quantity); }
                 else
                 {
-                    Action suggest=()=>{ if(who.SelectedIndex>=0) price.Value=Math.Max(price.Minimum,Math.Min(price.Maximum,db.Precios[members[who.SelectedIndex].Plan])); };
+                    Action suggest=()=>{ if(who.SelectedIndex>=0) price.Value=Math.Max(price.Minimum,Math.Min(price.Maximum,service.GetRenewalPrice(members[who.SelectedIndex]))); };
                     suggest(); who.SelectedIndexChanged+=(s,e)=>suggest();
                 }
                 dialog.Field(extra?"Precio unitario (₡)":"Monto (₡)",price); dialog.Field("Fecha",when); dialog.Field("Método",method);
                 dialog.Submit(extra?"Registrar extra":"Registrar pago",()=>{
                     if(!extra && who.SelectedIndex<0) return dialog.Error("Selecciona un socio.");
                     if(extra && string.IsNullOrWhiteSpace(concept.Text)) return dialog.Error("Escribe el concepto de la venta.");
-                    if(price.Value*quantity.Value+db.Pagos.Sum(p=>(long)p.Total)>int.MaxValue) return dialog.Error("El monto excede el límite de registro.");
                     int index=who.SelectedIndex-(extra?1:0);
                     var member=index<0?null:members[index];
-                    db.Pagos.Add(new Pago { Socio=member, Concepto=extra?concept.Text.Trim():member.Plan, Fecha=when.Value.Date,
-                        Cantidad=(int)quantity.Value, Precio=(int)price.Value, Metodo=(string)method.SelectedItem, Extra=extra });
-                    return true;
+                    var payment = new Pago { Socio=member, Concepto=extra?concept.Text.Trim():member.Plan, Fecha=when.Value.Date,
+                        Cantidad=(int)quantity.Value, Precio=(int)price.Value, Metodo=(string)method.SelectedItem, Extra=extra };
+                    string error = service.RegisterPayment(payment);
+                    return error == null || dialog.Error(error);
                 });
-                return dialog.Open(owner);
+                if (!dialog.Open(owner)) return false;
+                ToastNotification.Show(owner,dialog.Text,extra ? "Se registró la venta extra." : "Se registró el pago.",ToastType.Success);
+                return true;
             }
         }
     }
